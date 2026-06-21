@@ -994,6 +994,20 @@ struct ggml_cuda_type_traits<GGML_TYPE_Q5_1> {
 };
 
 template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q7_0> {
+    static constexpr int qk = QK7_0;
+    static constexpr int qr = QR7_0;
+    static constexpr int qi = QI7_0;
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q7_1> {
+    static constexpr int qk = QK7_1;
+    static constexpr int qr = QR7_1;
+    static constexpr int qi = QI7_1;
+};
+
+template<>
 struct ggml_cuda_type_traits<GGML_TYPE_Q8_0> {
     static constexpr int qk = QK8_0;
     static constexpr int qr = QR8_0;
@@ -1012,6 +1026,13 @@ struct ggml_cuda_type_traits<GGML_TYPE_NVFP4> {
     static constexpr int qk = QK_NVFP4;
     static constexpr int qr = QR_NVFP4;
     static constexpr int qi = QI_NVFP4;
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q1_K> {
+    static constexpr int qk = QK_K;
+    static constexpr int qr = QR1_K;
+    static constexpr int qi = QI1_K;
 };
 
 template<>
@@ -1047,6 +1068,27 @@ struct ggml_cuda_type_traits<GGML_TYPE_Q6_K> {
     static constexpr int qk = QK_K;
     static constexpr int qr = QR6_K;
     static constexpr int qi = QI6_K;
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q7_K> {
+    static constexpr int qk = QK_K;
+    static constexpr int qr = QR7_K;
+    static constexpr int qi = QI7_K;
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q8_K> {
+    static constexpr int qk = QK_K;
+    static constexpr int qr = QR8_K;
+    static constexpr int qi = QI8_K;
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q9_K> {
+    static constexpr int qk = QK_K;
+    static constexpr int qr = QR9_K;
+    static constexpr int qi = QI9_K;
 };
 
 template<>
@@ -1638,4 +1680,3 @@ static __inline__ void ggml_cuda_kernel_launch(Kernel kernel, const ggml_cuda_ke
     kernel<<<launch_params.block_nums, launch_params.block_dims, launch_params.shmem, launch_params.stream>>>(std::forward<Args>(args)... );
     CUDA_CHECK(cudaGetLastError());
 }
-

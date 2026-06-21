@@ -42,6 +42,14 @@ void quantize_row_q5_1(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, in
     quantize_row_q5_1_ref(x, y, k);
 }
 
+void quantize_row_q7_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_q7_0_ref(x, y, k);
+}
+
+void quantize_row_q7_1(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_q7_1_ref(x, y, k);
+}
+
 void quantize_row_q8_0_generic(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
     quantize_row_q8_0_ref(x, y, k);
 }
@@ -59,8 +67,14 @@ void quantize_row_nvfp4(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, i
 }
 
 //
-// 2-6 bit quantization in super-blocks
+// 2-7 bit quantization in super-blocks
 //
+
+//========================- 1-bit (de)-quantization
+
+void quantize_row_q1_K(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, int64_t k) {
+    quantize_row_q1_K_ref(x, vy, k);
+}
 
 //========================- 2-bit (de)-quantization
 
@@ -98,6 +112,22 @@ void quantize_row_q6_K(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, i
     quantize_row_q6_K_ref(x, y, k);
 }
 
+// ====================== 7-bit (de)-quantization
+
+void quantize_row_q7_K(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, int64_t k) {
+    assert(k % QK_K == 0);
+    block_q7_K * GGML_RESTRICT y = vy;
+    quantize_row_q7_K_ref(x, y, k);
+}
+
+// ====================== 9-bit (de)-quantization
+
+void quantize_row_q9_K(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, int64_t k) {
+    assert(k % QK_K == 0);
+    block_q9_K * GGML_RESTRICT y = vy;
+    quantize_row_q9_K_ref(x, y, k);
+}
+
 // ====================== Ternary (de)-quantization (BitNet b1.58 and TriLMs)
 
 void quantize_row_tq1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, int64_t k) {
@@ -116,6 +146,10 @@ void quantize_row_tq2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT vy, 
 
 void quantize_row_q8_K_generic(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
     quantize_row_q8_K_ref(x, y, k);
+}
+
+void quantize_row_q9_K_generic(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_q9_K_ref(x, y, k);
 }
 
 //===================================== Dot products =================================
@@ -397,6 +431,95 @@ void ggml_vec_dot_q5_1_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, c
     *s = sumf;
 }
 
+static inline uint8_t q7_0_get_high_bits_cpu(const uint8_t * qh, int i) {
+    return ((qh[i / 8]             >> (i % 8)) & 1u) |
+          (((qh[QK7_0/8 + i / 8]   >> (i % 8)) & 1u) << 1) |
+          (((qh[QK7_0/4 + i / 8]   >> (i % 8)) & 1u) << 2);
+}
+
+void ggml_vec_dot_q7_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    const int qk = QK8_0;
+    const int nb = n / qk;
+
+    assert(n % qk == 0);
+    assert(qk == QK7_0);
+    assert(nrc == 1);
+    UNUSED(nrc);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(bs);
+
+    const block_q7_0 * GGML_RESTRICT x = vx;
+    const block_q8_0 * GGML_RESTRICT y = vy;
+
+    float sumf = 0.0f;
+
+    for (int ib = 0; ib < nb; ++ib) {
+        int sumi = 0;
+
+        for (int j = 0; j < qk/2; ++j) {
+            const uint8_t xh_0 = q7_0_get_high_bits_cpu(x[ib].qh, j);
+            const uint8_t xh_1 = q7_0_get_high_bits_cpu(x[ib].qh, j + qk/2);
+
+            const int32_t x0 = ((x[ib].ql[j] & 0x0F) | (xh_0 << 4)) - 64;
+            const int32_t x1 = ((x[ib].ql[j] >>   4) | (xh_1 << 4)) - 64;
+
+            sumi += x0 * y[ib].qs[j];
+            sumi += x1 * y[ib].qs[j + qk/2];
+        }
+
+        sumf += (GGML_CPU_FP16_TO_FP32(x[ib].d)*GGML_CPU_FP16_TO_FP32(y[ib].d)) * sumi;
+    }
+
+    *s = sumf;
+}
+
+void ggml_vec_dot_q7_0_q8_0(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    ggml_vec_dot_q7_0_q8_0_generic(n, s, bs, vx, bx, vy, by, nrc);
+}
+
+void ggml_vec_dot_q7_1_q8_1_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    const int qk = QK8_1;
+    const int nb = n / qk;
+
+    assert(n % qk == 0);
+    assert(qk == QK7_1);
+    assert(nrc == 1);
+    UNUSED(nrc);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(bs);
+
+    const block_q7_1 * GGML_RESTRICT x = vx;
+    const block_q8_1 * GGML_RESTRICT y = vy;
+
+    float sumf = 0.0f;
+
+    for (int ib = 0; ib < nb; ++ib) {
+        int sumi = 0;
+
+        for (int j = 0; j < qk/2; ++j) {
+            const uint8_t xh_0 = q7_0_get_high_bits_cpu(x[ib].qh, j);
+            const uint8_t xh_1 = q7_0_get_high_bits_cpu(x[ib].qh, j + qk/2);
+
+            const int32_t x0 = (x[ib].ql[j] & 0x0F) | (xh_0 << 4);
+            const int32_t x1 = (x[ib].ql[j] >>   4) | (xh_1 << 4);
+
+            sumi += x0 * y[ib].qs[j];
+            sumi += x1 * y[ib].qs[j + qk/2];
+        }
+
+        sumf += (GGML_CPU_FP16_TO_FP32(x[ib].d)*GGML_CPU_FP16_TO_FP32(y[ib].d))*sumi +
+                GGML_CPU_FP16_TO_FP32(x[ib].m)*GGML_CPU_FP16_TO_FP32(y[ib].s);
+    }
+
+    *s = sumf;
+}
+
+void ggml_vec_dot_q7_1_q8_1(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    ggml_vec_dot_q7_1_q8_1_generic(n, s, bs, vx, bx, vy, by, nrc);
+}
+
 void ggml_vec_dot_q8_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
     const int qk = QK8_0;
     const int nb = n / qk;
@@ -508,6 +631,53 @@ void ggml_vec_dot_tq2_0_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, 
         sumf += (float) sumi * d;
     }
 
+    *s = sumf;
+}
+
+void ggml_vec_dot_q1_K_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(nrc == 1);
+    UNUSED(nrc);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(bs);
+
+    const block_q1_K * GGML_RESTRICT x = vx;
+    const block_q8_K * GGML_RESTRICT y = vy;
+
+    const int nb = n / QK_K;
+
+    float sumf = 0;
+
+    for (int i = 0; i < nb; ++i) {
+
+        const uint8_t * q1 = x[i].qs;
+        const  int8_t * q8 = y[i].qs;
+        const uint8_t * sc = x[i].scales;
+
+        int summs = 0;
+        for (int j = 0; j < 16; ++j) {
+            summs += y[i].bsums[j] * (sc[j] >> 4);
+        }
+
+        const float dall = y[i].d * GGML_CPU_FP16_TO_FP32(x[i].d);
+        const float dmin = y[i].d * GGML_CPU_FP16_TO_FP32(x[i].dmin);
+
+        int isum = 0;
+        int is = 0;
+        for (int k = 0; k < QK_K/128; ++k) {
+            for (int j = 0; j < 8; ++j) {
+                const int d = sc[is++] & 0xF;
+                int isuml = 0;
+                for (int l = 0; l < 16; ++l) {
+                    isuml += q8[l] * ((q1[l] >> j) & 1);
+                }
+                isum += d * isuml;
+                q8 += 16;
+            }
+            q1 += 16;
+        }
+        sumf += dall * isum - dmin * summs;
+    }
     *s = sumf;
 }
 
@@ -850,6 +1020,114 @@ void ggml_vec_dot_q6_K_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, c
     }
     for (int l = 0; l < 8; ++l) sumf += sums[l];
     *s = sumf;
+}
+
+static inline uint8_t q7_K_get_high_bits_cpu(const uint8_t * GGML_RESTRICT qh, int i) {
+    const uint8_t m = (uint8_t) (1u << (i & 7));
+    const int ib = i >> 3;
+    return ((qh[ib + 0*(QK_K/8)] & m) ? 1 : 0) |
+           ((qh[ib + 1*(QK_K/8)] & m) ? 2 : 0) |
+           ((qh[ib + 2*(QK_K/8)] & m) ? 4 : 0);
+}
+
+void ggml_vec_dot_q7_K_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(n % QK_K == 0);
+    assert(nrc == 1);
+    UNUSED(nrc);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(bs);
+
+    const block_q7_K * GGML_RESTRICT x = vx;
+    const block_q8_K * GGML_RESTRICT y = vy;
+
+    const int nb = n / QK_K;
+
+    float sumf = 0;
+    for (int i = 0; i < nb; ++i) {
+        int32_t sumi = 0;
+        for (int j = 0; j < QK_K; ++j) {
+            const uint8_t low = (j & 1) ? (x[i].ql[j >> 1] >> 4) : (x[i].ql[j >> 1] & 0x0F);
+            const uint8_t high = q7_K_get_high_bits_cpu(x[i].qh, j);
+            const int8_t q = (int8_t) (low | (high << 4)) - 64;
+            sumi += x[i].scales[j/16] * q * y[i].qs[j];
+        }
+        sumf += GGML_CPU_FP16_TO_FP32(x[i].d) * y[i].d * sumi;
+    }
+    *s = sumf;
+}
+
+void ggml_vec_dot_q7_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    ggml_vec_dot_q7_K_q8_K_generic(n, s, bs, vx, bx, vy, by, nrc);
+}
+
+void ggml_vec_dot_q8_K_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(n % QK_K == 0);
+    assert(nrc == 1);
+    UNUSED(nrc);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(bs);
+
+    const block_q8_K * GGML_RESTRICT x = vx;
+    const block_q8_K * GGML_RESTRICT y = vy;
+
+    const int nb = n / QK_K;
+
+    float sumf = 0;
+    for (int i = 0; i < nb; ++i) {
+        int32_t sumi = 0;
+        for (int j = 0; j < QK_K; ++j) {
+            sumi += x[i].qs[j] * y[i].qs[j];
+        }
+        sumf += x[i].d * y[i].d * sumi;
+    }
+    *s = sumf;
+}
+
+void ggml_vec_dot_q8_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    ggml_vec_dot_q8_K_q8_K_generic(n, s, bs, vx, bx, vy, by, nrc);
+}
+
+static inline uint8_t q9_K_get_high_bits_cpu(const uint8_t * GGML_RESTRICT qh, int i) {
+    const uint8_t m = (uint8_t) (1u << (i & 7));
+    const int ib = i >> 3;
+    return ((qh[ib + 0*(QK_K/8)] & m) ?  1 : 0) |
+           ((qh[ib + 1*(QK_K/8)] & m) ?  2 : 0) |
+           ((qh[ib + 2*(QK_K/8)] & m) ?  4 : 0) |
+           ((qh[ib + 3*(QK_K/8)] & m) ?  8 : 0) |
+           ((qh[ib + 4*(QK_K/8)] & m) ? 16 : 0);
+}
+
+void ggml_vec_dot_q9_K_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(n % QK_K == 0);
+    assert(nrc == 1);
+    UNUSED(nrc);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(bs);
+
+    const block_q9_K * GGML_RESTRICT x = vx;
+    const block_q8_K * GGML_RESTRICT y = vy;
+
+    const int nb = n / QK_K;
+
+    float sumf = 0;
+    for (int i = 0; i < nb; ++i) {
+        int32_t sumi = 0;
+        for (int j = 0; j < QK_K; ++j) {
+            const uint8_t low = (j & 1) ? (x[i].ql[j >> 1] >> 4) : (x[i].ql[j >> 1] & 0x0F);
+            const uint8_t high = q9_K_get_high_bits_cpu(x[i].qh, j);
+            const int16_t q = (int16_t) (low | (high << 4)) - 256;
+            sumi += x[i].scales[j/16] * q * y[i].qs[j];
+        }
+        sumf += GGML_CPU_FP16_TO_FP32(x[i].d) * y[i].d * sumi;
+    }
+    *s = sumf;
+}
+
+void ggml_vec_dot_q9_K_q8_K(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    ggml_vec_dot_q9_K_q8_K_generic(n, s, bs, vx, bx, vy, by, nrc);
 }
 
 void ggml_vec_dot_iq2_xxs_q8_K_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {

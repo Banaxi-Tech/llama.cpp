@@ -31,6 +31,7 @@ static const ftype_name_entry ftype_name_table[] = {
     { "Q5_0",      LLAMA_FTYPE_MOSTLY_Q5_0      },
     { "Q5_1",      LLAMA_FTYPE_MOSTLY_Q5_1      },
     { "Q8_0",      LLAMA_FTYPE_MOSTLY_Q8_0      },
+    { "Q1_K_S",    LLAMA_FTYPE_MOSTLY_Q1_K_S    },
     { "Q2_K",      LLAMA_FTYPE_MOSTLY_Q2_K      },
     { "Q2_K_S",    LLAMA_FTYPE_MOSTLY_Q2_K_S    },
     { "Q3_K_S",    LLAMA_FTYPE_MOSTLY_Q3_K_S    },
@@ -41,6 +42,16 @@ static const ftype_name_entry ftype_name_table[] = {
     { "Q5_K_S",    LLAMA_FTYPE_MOSTLY_Q5_K_S    },
     { "Q5_K_M",    LLAMA_FTYPE_MOSTLY_Q5_K_M    },
     { "Q6_K",      LLAMA_FTYPE_MOSTLY_Q6_K      },
+    { "Q7_0",      LLAMA_FTYPE_MOSTLY_Q7_0      },
+    { "Q7_1",      LLAMA_FTYPE_MOSTLY_Q7_1      },
+    { "Q7_K_S",    LLAMA_FTYPE_MOSTLY_Q7_K_S    },
+    { "Q7_K_M",    LLAMA_FTYPE_MOSTLY_Q7_K_M    },
+    { "Q8_K_M",    LLAMA_FTYPE_MOSTLY_Q8_K_M    },
+    { "IQ5_M",     LLAMA_FTYPE_MOSTLY_IQ5_M     },
+    { "IQ6_M",     LLAMA_FTYPE_MOSTLY_IQ6_M     },
+    { "IQ7_M",     LLAMA_FTYPE_MOSTLY_IQ7_M     },
+    { "Q9_K_S",    LLAMA_FTYPE_MOSTLY_Q9_K_S    },
+    { "Q9_K_M",    LLAMA_FTYPE_MOSTLY_Q9_K_M    },
     { "IQ1_S",     LLAMA_FTYPE_MOSTLY_IQ1_S     },
     { "IQ1_M",     LLAMA_FTYPE_MOSTLY_IQ1_M     },
     { "IQ2_XXS",   LLAMA_FTYPE_MOSTLY_IQ2_XXS   },
@@ -497,6 +508,54 @@ static int run_remote_tests(const std::string & snapshot_dir, const char * argv0
     return total_fail > 0 ? 1 : 0;
 }
 
+static bool run_pure_q7_k_fallback_test() {
+    llama_quant_model_desc desc = {};
+    desc.architecture           = "gemma3";
+    desc.n_embd                 = 1152;
+    desc.n_ff                   = 6912;
+    desc.n_layer                = 1;
+    desc.n_head                 = 4;
+    desc.n_head_kv              = 1;
+    desc.n_embd_head_k          = 256;
+    desc.n_embd_head_v          = 256;
+
+    llama_model * model = llama_quant_model_from_metadata(&desc);
+
+    llama_model_quantize_params qparams = llama_model_quantize_default_params();
+    qparams.pure                        = true;
+
+    quantize_state_impl * qs = llama_quant_init(model, &qparams);
+
+    struct ggml_init_params params = { 2*ggml_tensor_overhead(), nullptr, true };
+    ggml_context_ptr        ctx(ggml_init(params));
+
+    ggml_tensor * incompatible = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32, 1152, 262144);
+    ggml_set_name(incompatible, "token_embd.weight");
+
+    ggml_tensor * compatible = ggml_new_tensor_2d(ctx.get(), GGML_TYPE_F32, 1024, 1152);
+    ggml_set_name(compatible, "blk.0.attn_output.weight");
+
+    ggml_tensor * tensors[] = { incompatible, compatible };
+    ggml_type     types[2]  = {};
+
+    llama_quant_compute_types(qs, LLAMA_FTYPE_MOSTLY_Q7_K_M, tensors, types, 2);
+
+    bool pass = true;
+    if (types[0] != GGML_TYPE_Q8_0) {
+        printf("FAIL  pure Q7_K incompatible fallback: expected q8_0, got %s\n", ggml_type_name(types[0]));
+        pass = false;
+    }
+    if (types[1] != GGML_TYPE_Q7_K) {
+        printf("FAIL  pure Q7_K compatible type: expected q7_K, got %s\n", ggml_type_name(types[1]));
+        pass = false;
+    }
+
+    llama_quant_free(qs);
+    llama_model_free(model);
+
+    return pass;
+}
+
 int main(int argc, char ** argv) {
     std::string snapshot_dir = SNAPSHOT_DIR;
     bool        generate     = false;
@@ -515,6 +574,10 @@ int main(int argc, char ** argv) {
 
     // suppress llama log warnings during test (e.g. tensor type fallback messages)
     llama_log_set([](enum ggml_log_level, const char *, void *) {}, nullptr);
+
+    if (!run_pure_q7_k_fallback_test()) {
+        return 1;
+    }
 
     return run_remote_tests(snapshot_dir, argv[0]);
 }

@@ -115,11 +115,20 @@ typedef sycl::half2 ggml_half2;
 #define QI5_1 (QK5_1 / (4 * QR5_1))
 #define QR5_1 2
 
+#define QI7_0 (QK7_0 / (4 * QR7_0))
+#define QR7_0 2
+
+#define QI7_1 (QK7_1 / (4 * QR7_1))
+#define QR7_1 2
+
 #define QI8_0 (QK8_0 / (4 * QR8_0))
 #define QR8_0 1
 
 #define QI8_1 (QK8_1 / (4 * QR8_1))
 #define QR8_1 1
+
+#define QI1_K (QK_K / (4*QR1_K))
+#define QR1_K 8
 
 #define QI2_K (QK_K / (4*QR2_K))
 #define QR2_K 4
@@ -135,6 +144,15 @@ typedef sycl::half2 ggml_half2;
 
 #define QI6_K (QK_K / (4*QR6_K))
 #define QR6_K 2
+
+#define QI7_K (QK_K / (4*QR7_K))
+#define QR7_K 2
+
+#define QI8_K (QK_K / (4*QR8_K))
+#define QR8_K 2
+
+#define QI9_K (QK_K / (4*QR9_K))
+#define QR9_K 2
 
 #define QI2_XXS (QK_K / (4*QR2_XXS))
 #define QR2_XXS 4
@@ -245,6 +263,28 @@ typedef struct {
 } block_q8_0;
 static_assert(sizeof(block_q8_0) == sizeof(ggml_half) + QK8_0, "wrong q8_0 block size/padding");
 
+#define QK7_0 32
+typedef struct {
+    ggml_half d;           // delta
+    uint8_t ql[QK7_0 / 2]; // lower 4 bits of quants
+    uint8_t qh[3*QK7_0/8]; // upper 3 bits of quants, stored as bitplanes
+} block_q7_0;
+static_assert(sizeof(block_q7_0) == sizeof(ggml_half) + 7*QK7_0/8, "wrong q7_0 block size/padding");
+
+#define QK7_1 32
+typedef struct {
+    GGML_EXTENSION union {
+        struct {
+            ggml_half d; // delta
+            ggml_half m; // min
+        } GGML_COMMON_AGGR_S;
+        ggml_half2 dm;
+    } GGML_COMMON_AGGR_U;
+    uint8_t ql[QK7_1 / 2]; // lower 4 bits of quants
+    uint8_t qh[3*QK7_1/8]; // upper 3 bits of quants, stored as bitplanes
+} block_q7_1;
+static_assert(sizeof(block_q7_1) == 2 * sizeof(ggml_half) + 7*QK7_1/8, "wrong q7_1 block size/padding");
+
 #define QK8_1 32
 typedef struct {
     GGML_EXTENSION union {
@@ -280,6 +320,23 @@ static_assert(sizeof(block_tq2_0) == sizeof(ggml_half) + QK_K / 4, "wrong tq2_0 
 //
 // Super-block quantization structures
 //
+
+// 1-bit quantization
+// weight is represented as x = a * q + b
+// 16 blocks of 16 elements each
+// Effectively 1.625 bits per weight
+typedef struct {
+    uint8_t scales[QK_K/16]; // scales and mins, quantized with 4 bits
+    uint8_t qs[QK_K/8];      // quants
+    GGML_EXTENSION union {
+        struct {
+            ggml_half d;    // super-block scale for quantized scales
+            ggml_half dmin; // super-block scale for quantized mins
+        } GGML_COMMON_AGGR_S;
+        ggml_half2 dm;
+    } GGML_COMMON_AGGR_U;
+} block_q1_K;
+static_assert(sizeof(block_q1_K) == 2*sizeof(ggml_half) + QK_K/16 + QK_K/8, "wrong q1_K block size/padding");
 
 // 2-bit quantization
 // weight is represented as x = a * q + b
@@ -356,6 +413,30 @@ typedef struct {
     ggml_half d;             // super-block scale
 } block_q6_K;
 static_assert(sizeof(block_q6_K) == sizeof(ggml_half) + QK_K / 16 + 3*QK_K/4, "wrong q6_K block size/padding");
+
+// 7-bit quantization
+// weight is represented as x = a * q
+// 16 blocks of 16 elements each
+// Effectively 7.5625 bits per weight
+typedef struct {
+    uint8_t ql[QK_K/2];        // quants, lower 4 bits
+    uint8_t qh[3*QK_K/8];      // quants, upper 3 bits stored as bitplanes
+    int8_t  scales[QK_K/16];   // scales, quantized with 8 bits
+    ggml_half d;               // super-block scale
+} block_q7_K;
+static_assert(sizeof(block_q7_K) == sizeof(ggml_half) + QK_K / 16 + 7*QK_K/8, "wrong q7_K block size/padding");
+
+// 9-bit quantization
+// weight is represented as x = a * q
+// 16 blocks of 16 elements each
+// Effectively 9.5625 bits per weight
+typedef struct {
+    uint8_t ql[QK_K/2];        // quants, lower 4 bits
+    uint8_t qh[5*QK_K/8];      // quants, upper 5 bits stored as bitplanes
+    int8_t  scales[QK_K/16];   // scales, quantized with 8 bits
+    ggml_half d;               // super-block scale
+} block_q9_K;
+static_assert(sizeof(block_q9_K) == sizeof(ggml_half) + QK_K / 16 + 9*QK_K/8, "wrong q9_K block size/padding");
 
 // This is only used for intermediate quantization and dot products
 typedef struct {

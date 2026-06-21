@@ -5161,15 +5161,20 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                     case GGML_TYPE_Q4_1:
                     case GGML_TYPE_Q5_0:
                     case GGML_TYPE_Q5_1:
+                    case GGML_TYPE_Q7_0:
+                    case GGML_TYPE_Q7_1:
                     case GGML_TYPE_Q8_0:
                     case GGML_TYPE_MXFP4:
                     case GGML_TYPE_NVFP4:
+                    case GGML_TYPE_Q1_K:
                     case GGML_TYPE_Q2_K:
                     case GGML_TYPE_Q3_K:
                     case GGML_TYPE_Q4_K:
                     case GGML_TYPE_Q5_K:
                     case GGML_TYPE_Q6_K:
+                    case GGML_TYPE_Q7_K:
                     case GGML_TYPE_Q8_K:
+                    case GGML_TYPE_Q9_K:
                     case GGML_TYPE_IQ1_M:
                     case GGML_TYPE_IQ1_S:
                     case GGML_TYPE_IQ2_S:
@@ -5199,7 +5204,13 @@ static bool ggml_backend_cuda_device_supports_op(ggml_backend_dev_t dev, const g
                     case GGML_TYPE_Q4_1:
                     case GGML_TYPE_Q5_0:
                     case GGML_TYPE_Q5_1:
+                    case GGML_TYPE_Q7_0:
+                    case GGML_TYPE_Q7_1:
                     case GGML_TYPE_Q8_0:
+                    case GGML_TYPE_Q1_K:
+                    case GGML_TYPE_Q7_K:
+                    case GGML_TYPE_Q8_K:
+                    case GGML_TYPE_Q9_K:
                         return true;
                     default:
                         return false;

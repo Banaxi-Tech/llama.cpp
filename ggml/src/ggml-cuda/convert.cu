@@ -139,6 +139,29 @@ static __global__ void dequantize_block_q4_1(const void * __restrict__ vx, dst_t
 //================================== k-quants
 
 template<typename dst_t>
+static __global__ void dequantize_block_q1_K(const void * __restrict__ vx, dst_t * __restrict__ yy) {
+
+    const int64_t i   = blockIdx.x;
+    const block_q1_K * x = (const block_q1_K *) vx;
+
+    const int64_t tid = threadIdx.x;
+    const int64_t n   = tid/16;
+    const int64_t l   = tid - 16*n;
+    const int64_t is  = 8*n;
+
+    const uint8_t q = x[i].qs[16*n + l];
+    dst_t * y = yy + i*QK_K + 128*n;
+
+    const float dall = __low2half(x[i].dm);
+    const float dmin = __high2half(x[i].dm);
+
+#pragma unroll
+    for (int j = 0; j < 8; ++j) {
+        y[l + 16*j] = dall * (x[i].scales[is+j] & 0xF) * ((q >> j) & 1) - dmin * (x[i].scales[is+j] >> 4);
+    }
+}
+
+template<typename dst_t>
 static __global__ void dequantize_block_q2_K(const void * __restrict__ vx, dst_t * __restrict__ yy) {
 
     const int64_t i   = blockIdx.x;
@@ -289,6 +312,97 @@ static __global__ void dequantize_block_q6_K(const void * __restrict__ vx, dst_t
     y[32] = d * sc[2] * ((int8_t)((ql[32] & 0xF) | (((qh >> 2) & 3) << 4)) - 32);
     y[64] = d * sc[4] * ((int8_t)((ql[ 0]  >> 4) | (((qh >> 4) & 3) << 4)) - 32);
     y[96] = d * sc[6] * ((int8_t)((ql[32]  >> 4) | (((qh >> 6) & 3) << 4)) - 32);
+}
+
+static __device__ __forceinline__ uint8_t q7_K_get_high_bits_cuda(const uint8_t * qh, const int i) {
+    const uint8_t m = (uint8_t) (1u << (i & 7));
+    const int ib = i >> 3;
+    return ((qh[ib + 0*(QK_K/8)] & m) ? 1 : 0) |
+           ((qh[ib + 1*(QK_K/8)] & m) ? 2 : 0) |
+           ((qh[ib + 2*(QK_K/8)] & m) ? 4 : 0);
+}
+
+template<typename dst_t>
+static __global__ void dequantize_block_q7_K(const void * __restrict__ vx, dst_t * __restrict__ yy) {
+    const block_q7_K * x = (const block_q7_K *) vx;
+
+    const int64_t i = blockIdx.x;
+
+    // 64 threads, each thread writes four values from one 256-value block.
+    const int tid = threadIdx.x;
+    const int ip  = tid/32;
+    const int il  = tid - 32*ip;
+
+    const block_q7_K & xb = x[i];
+    const float d = xb.d;
+
+    dst_t * y = yy + i*QK_K + 128*ip + il;
+
+#pragma unroll
+    for (int l = 0; l < 4; ++l) {
+        const int j = 128*ip + il + 32*l;
+        const uint8_t low = (j & 1) ? (xb.ql[j >> 1] >> 4) : (xb.ql[j >> 1] & 0x0F);
+        const uint8_t high = q7_K_get_high_bits_cuda(xb.qh, j);
+        const int q = ((int) (low | (high << 4))) - 64;
+        y[32*l] = ggml_cuda_cast<dst_t>(d * xb.scales[j/16] * q);
+    }
+}
+
+template<typename dst_t>
+static __global__ void dequantize_block_q8_K(const void * __restrict__ vx, dst_t * __restrict__ yy) {
+    const block_q8_K * x = (const block_q8_K *) vx;
+
+    const int64_t i = blockIdx.x;
+
+    const int tid = threadIdx.x;
+    const int ip  = tid/32;
+    const int il  = tid - 32*ip;
+
+    const block_q8_K & xb = x[i];
+    const float d = xb.d;
+
+    dst_t * y = yy + i*QK_K + 128*ip + il;
+
+#pragma unroll
+    for (int l = 0; l < 4; ++l) {
+        const int j = 128*ip + il + 32*l;
+        y[32*l] = ggml_cuda_cast<dst_t>(d * xb.qs[j]);
+    }
+}
+
+static __device__ __forceinline__ uint8_t q9_K_get_high_bits_cuda(const uint8_t * qh, const int i) {
+    const uint8_t m = (uint8_t) (1u << (i & 7));
+    const int ib = i >> 3;
+    return ((qh[ib + 0*(QK_K/8)] & m) ?  1 : 0) |
+           ((qh[ib + 1*(QK_K/8)] & m) ?  2 : 0) |
+           ((qh[ib + 2*(QK_K/8)] & m) ?  4 : 0) |
+           ((qh[ib + 3*(QK_K/8)] & m) ?  8 : 0) |
+           ((qh[ib + 4*(QK_K/8)] & m) ? 16 : 0);
+}
+
+template<typename dst_t>
+static __global__ void dequantize_block_q9_K(const void * __restrict__ vx, dst_t * __restrict__ yy) {
+    const block_q9_K * x = (const block_q9_K *) vx;
+
+    const int64_t i = blockIdx.x;
+
+    const int tid = threadIdx.x;
+    const int ip  = tid/32;
+    const int il  = tid - 32*ip;
+
+    const block_q9_K & xb = x[i];
+    const float d = xb.d;
+
+    dst_t * y = yy + i*QK_K + 128*ip + il;
+
+#pragma unroll
+    for (int l = 0; l < 4; ++l) {
+        const int j = 128*ip + il + 32*l;
+        const uint8_t low = (j & 1) ? (xb.ql[j >> 1] >> 4) : (xb.ql[j >> 1] & 0x0F);
+        const uint8_t high = q9_K_get_high_bits_cuda(xb.qh, j);
+        const int q = ((int) (low | (high << 4))) - 256;
+        y[32*l] = ggml_cuda_cast<dst_t>(d * xb.scales[j/16] * q);
+    }
 }
 
 template<typename dst_t>
@@ -514,6 +628,12 @@ static void dequantize_block_q8_0_f16_cuda(const void * __restrict__ vx, half * 
 }
 
 template<typename dst_t>
+static void dequantize_row_q1_K_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
+    const int nb = k / QK_K;
+    dequantize_block_q1_K<<<nb, 32, 0, stream>>>(vx, y);
+}
+
+template<typename dst_t>
 static void dequantize_row_q2_K_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
     const int nb = k / QK_K;
     dequantize_block_q2_K<<<nb, 64, 0, stream>>>(vx, y);
@@ -555,6 +675,24 @@ template<typename dst_t>
 static void dequantize_row_q6_K_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
     const int nb = k / QK_K;
     dequantize_block_q6_K<<<nb, 64, 0, stream>>>(vx, y);
+}
+
+template<typename dst_t>
+static void dequantize_row_q7_K_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
+    const int nb = k / QK_K;
+    dequantize_block_q7_K<<<nb, 64, 0, stream>>>(vx, y);
+}
+
+template<typename dst_t>
+static void dequantize_row_q8_K_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
+    const int nb = k / QK_K;
+    dequantize_block_q8_K<<<nb, 64, 0, stream>>>(vx, y);
+}
+
+template<typename dst_t>
+static void dequantize_row_q9_K_cuda(const void * vx, dst_t * y, const int64_t k, cudaStream_t stream) {
+    const int nb = k / QK_K;
+    dequantize_block_q9_K<<<nb, 64, 0, stream>>>(vx, y);
 }
 
 template<typename dst_t>
@@ -721,11 +859,17 @@ to_fp16_cuda_t ggml_get_to_fp16_cuda(ggml_type type) {
             return dequantize_block_cont_cuda<QK5_0, QR5_0, dequantize_q5_0>;
         case GGML_TYPE_Q5_1:
             return dequantize_block_cont_cuda<QK5_1, QR5_1, dequantize_q5_1>;
+        case GGML_TYPE_Q7_0:
+            return dequantize_block_cont_cuda<QK7_0, QR7_0, dequantize_q7_0>;
+        case GGML_TYPE_Q7_1:
+            return dequantize_block_cont_cuda<QK7_1, QR7_1, dequantize_q7_1>;
         case GGML_TYPE_Q8_0:
             if (fp16_available(ggml_cuda_info().devices[ggml_cuda_get_device()].cc)) {
                 return dequantize_block_q8_0_f16_cuda;
             }
             return dequantize_block_cont_cuda<QK8_0, QR8_0, dequantize_q8_0>;
+        case GGML_TYPE_Q1_K:
+            return dequantize_row_q1_K_cuda;
         case GGML_TYPE_Q2_K:
             return dequantize_row_q2_K_cuda;
         case GGML_TYPE_Q3_K:
@@ -736,6 +880,12 @@ to_fp16_cuda_t ggml_get_to_fp16_cuda(ggml_type type) {
             return dequantize_row_q5_K_cuda;
         case GGML_TYPE_Q6_K:
             return dequantize_row_q6_K_cuda;
+        case GGML_TYPE_Q7_K:
+            return dequantize_row_q7_K_cuda;
+        case GGML_TYPE_Q8_K:
+            return dequantize_row_q8_K_cuda;
+        case GGML_TYPE_Q9_K:
+            return dequantize_row_q9_K_cuda;
         case GGML_TYPE_IQ2_XXS:
             return dequantize_row_iq2_xxs_cuda;
         case GGML_TYPE_IQ2_XS:
@@ -779,8 +929,14 @@ to_fp32_cuda_t ggml_get_to_fp32_cuda(ggml_type type) {
             return dequantize_block_cont_cuda<QK5_0, QR5_0, dequantize_q5_0>;
         case GGML_TYPE_Q5_1:
             return dequantize_block_cont_cuda<QK5_1, QR5_1, dequantize_q5_1>;
+        case GGML_TYPE_Q7_0:
+            return dequantize_block_cont_cuda<QK7_0, QR7_0, dequantize_q7_0>;
+        case GGML_TYPE_Q7_1:
+            return dequantize_block_cont_cuda<QK7_1, QR7_1, dequantize_q7_1>;
         case GGML_TYPE_Q8_0:
             return dequantize_block_cont_cuda<QK8_0, QR8_0, dequantize_q8_0>;
+        case GGML_TYPE_Q1_K:
+            return dequantize_row_q1_K_cuda;
         case GGML_TYPE_Q2_K:
             return dequantize_row_q2_K_cuda;
         case GGML_TYPE_Q3_K:
@@ -791,6 +947,12 @@ to_fp32_cuda_t ggml_get_to_fp32_cuda(ggml_type type) {
             return dequantize_row_q5_K_cuda;
         case GGML_TYPE_Q6_K:
             return dequantize_row_q6_K_cuda;
+        case GGML_TYPE_Q7_K:
+            return dequantize_row_q7_K_cuda;
+        case GGML_TYPE_Q8_K:
+            return dequantize_row_q8_K_cuda;
+        case GGML_TYPE_Q9_K:
+            return dequantize_row_q9_K_cuda;
         case GGML_TYPE_IQ2_XXS:
             return dequantize_row_iq2_xxs_cuda;
         case GGML_TYPE_IQ2_XS:
@@ -836,6 +998,10 @@ to_fp16_nc_cuda_t ggml_get_to_fp16_nc_cuda(ggml_type type) {
             return dequantize_block_cuda<QK5_0, QR5_0, dequantize_q5_0>;
         case GGML_TYPE_Q5_1:
             return dequantize_block_cuda<QK5_1, QR5_1, dequantize_q5_1>;
+        case GGML_TYPE_Q7_0:
+            return dequantize_block_cuda<QK7_0, QR7_0, dequantize_q7_0>;
+        case GGML_TYPE_Q7_1:
+            return dequantize_block_cuda<QK7_1, QR7_1, dequantize_q7_1>;
         case GGML_TYPE_Q8_0:
             return dequantize_block_cuda<QK8_0, QR8_0, dequantize_q8_0>;
         case GGML_TYPE_BF16:
@@ -859,6 +1025,10 @@ to_bf16_nc_cuda_t ggml_get_to_bf16_nc_cuda(ggml_type type) {
             return dequantize_block_cuda<QK5_0, QR5_0, dequantize_q5_0>;
         case GGML_TYPE_Q5_1:
             return dequantize_block_cuda<QK5_1, QR5_1, dequantize_q5_1>;
+        case GGML_TYPE_Q7_0:
+            return dequantize_block_cuda<QK7_0, QR7_0, dequantize_q7_0>;
+        case GGML_TYPE_Q7_1:
+            return dequantize_block_cuda<QK7_1, QR7_1, dequantize_q7_1>;
         case GGML_TYPE_Q8_0:
             return dequantize_block_cuda<QK8_0, QR8_0, dequantize_q8_0>;
         case GGML_TYPE_F16:
@@ -882,6 +1052,10 @@ to_fp32_nc_cuda_t ggml_get_to_fp32_nc_cuda(ggml_type type) {
             return dequantize_block_cuda<QK5_0, QR5_0, dequantize_q5_0>;
         case GGML_TYPE_Q5_1:
             return dequantize_block_cuda<QK5_1, QR5_1, dequantize_q5_1>;
+        case GGML_TYPE_Q7_0:
+            return dequantize_block_cuda<QK7_0, QR7_0, dequantize_q7_0>;
+        case GGML_TYPE_Q7_1:
+            return dequantize_block_cuda<QK7_1, QR7_1, dequantize_q7_1>;
         case GGML_TYPE_Q8_0:
             return dequantize_block_cuda<QK8_0, QR8_0, dequantize_q8_0>;
         case GGML_TYPE_BF16:

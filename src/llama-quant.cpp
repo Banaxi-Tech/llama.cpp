@@ -380,6 +380,7 @@ static ggml_type tensor_type_fallback(quantize_state_impl & qs, const ggml_tenso
             case GGML_TYPE_IQ3_XXS:
             case GGML_TYPE_IQ3_S:   // types on the right: block size 32
             case GGML_TYPE_IQ4_XS:  return_type = GGML_TYPE_IQ4_NL; break;
+            case GGML_TYPE_Q1_K:
             case GGML_TYPE_Q2_K:
             case GGML_TYPE_Q3_K:
             case GGML_TYPE_TQ1_0:
@@ -387,6 +388,11 @@ static ggml_type tensor_type_fallback(quantize_state_impl & qs, const ggml_tenso
             case GGML_TYPE_Q4_K:    return_type = GGML_TYPE_Q5_0;   break;
             case GGML_TYPE_Q5_K:    return_type = GGML_TYPE_Q5_1;   break;
             case GGML_TYPE_Q6_K:    return_type = GGML_TYPE_Q8_0;   break;
+            case GGML_TYPE_Q7_K:    return_type = GGML_TYPE_Q8_0;   break;
+            case GGML_TYPE_Q8_K:    return_type = GGML_TYPE_Q8_0;   break;
+            case GGML_TYPE_Q9_K:    return_type = GGML_TYPE_Q8_0;   break;
+            case GGML_TYPE_Q7_0:    return_type = GGML_TYPE_Q8_0;   break;
+            case GGML_TYPE_Q7_1:    return_type = GGML_TYPE_Q8_0;   break;
             default:
                 throw std::runtime_error(format("no tensor type fallback is defined for type %s",
                                                 ggml_type_name(target_type)));
@@ -443,7 +449,13 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
             const int64_t nx = tensor->ne[0];
             const int64_t qk_k = ggml_blck_size(new_type);
 
-            if (ftype == LLAMA_FTYPE_MOSTLY_MXFP4_MOE) {
+            if (ftype == LLAMA_FTYPE_MOSTLY_MXFP4_MOE ||
+                ftype == LLAMA_FTYPE_MOSTLY_Q7_K_S ||
+                ftype == LLAMA_FTYPE_MOSTLY_Q7_K_M ||
+                ftype == LLAMA_FTYPE_MOSTLY_Q8_K_M ||
+                ftype == LLAMA_FTYPE_MOSTLY_IQ7_M ||
+                ftype == LLAMA_FTYPE_MOSTLY_Q9_K_S ||
+                ftype == LLAMA_FTYPE_MOSTLY_Q9_K_M) {
                 new_type = GGML_TYPE_Q8_0;
             }
             else if (arch == LLM_ARCH_FALCON || nx % qk_k != 0) {
@@ -515,6 +527,9 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q2_K_S && qs.model.hparams.n_gqa() >= 4) {
             new_type = GGML_TYPE_Q4_K;
         }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q1_K_S) {
+            new_type = qs.model.hparams.n_gqa() >= 4 ? GGML_TYPE_Q4_K : GGML_TYPE_Q3_K;
+        }
         else if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XXS) {
             new_type = qs.model.hparams.n_gqa() >= 4 ? GGML_TYPE_Q4_K : !qs.has_imatrix ? GGML_TYPE_IQ3_S : GGML_TYPE_IQ3_XXS;
         }
@@ -533,6 +548,12 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
         }
         else if ((ftype == LLAMA_FTYPE_MOSTLY_Q4_K_M || ftype == LLAMA_FTYPE_MOSTLY_Q5_K_M) &&
                 use_more_bits(qs.i_attention_wv, qs.n_attention_wv)) new_type = GGML_TYPE_Q6_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_IQ5_M && use_more_bits(qs.i_attention_wv, qs.n_attention_wv)) new_type = GGML_TYPE_Q6_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_IQ6_M && use_more_bits(qs.i_attention_wv, qs.n_attention_wv)) new_type = GGML_TYPE_Q7_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_IQ7_M && use_more_bits(qs.i_attention_wv, qs.n_attention_wv)) new_type = GGML_TYPE_Q8_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q7_K_M && use_more_bits(qs.i_attention_wv, qs.n_attention_wv)) new_type = GGML_TYPE_Q8_0;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q8_K_M && use_more_bits(qs.i_attention_wv, qs.n_attention_wv)) new_type = GGML_TYPE_Q9_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q9_K_M && use_more_bits(qs.i_attention_wv, qs.n_attention_wv)) new_type = GGML_TYPE_F16;
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q4_K_S && qs.i_attention_wv < 4) new_type = GGML_TYPE_Q5_K;
         if (qs.model.type == LLM_TYPE_70B) {
             // In the 70B model we have 8 heads sharing the same attn_v weights. As a result, the attn_v.weight tensor is
@@ -569,6 +590,9 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
         auto info = layer_info(qs.i_ffn_down, qs.n_ffn_down, name.c_str());
         int i_layer = info.first, n_layer = info.second;
         if      (ftype == LLAMA_FTYPE_MOSTLY_Q2_K) new_type = GGML_TYPE_Q3_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q1_K_S) {
+            if (i_layer < n_layer/8) new_type = GGML_TYPE_Q4_K;
+        }
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q2_K_S) {
             if (i_layer < n_layer/8) new_type = GGML_TYPE_Q4_K;
         }
@@ -599,6 +623,12 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
             new_type = GGML_TYPE_Q5_K;
         }
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q5_K_M && use_more_bits(i_layer, n_layer)) new_type = GGML_TYPE_Q6_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_IQ5_M && use_more_bits(i_layer, n_layer)) new_type = GGML_TYPE_Q6_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_IQ6_M && use_more_bits(i_layer, n_layer)) new_type = GGML_TYPE_Q7_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_IQ7_M && use_more_bits(i_layer, n_layer)) new_type = GGML_TYPE_Q8_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q7_K_M && use_more_bits(i_layer, n_layer)) new_type = GGML_TYPE_Q8_0;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q8_K_M && use_more_bits(i_layer, n_layer)) new_type = GGML_TYPE_Q9_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q9_K_M && use_more_bits(i_layer, n_layer)) new_type = GGML_TYPE_F16;
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q4_K_S && arch != LLM_ARCH_FALCON && i_layer < n_layer/8) {
             new_type = GGML_TYPE_Q5_K;
         }
@@ -620,7 +650,8 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
                     new_type = GGML_TYPE_Q5_K;
                 }
             } else {
-                if      (ftype == LLAMA_FTYPE_MOSTLY_Q2_K   ) new_type = GGML_TYPE_Q3_K;
+                if      (ftype == LLAMA_FTYPE_MOSTLY_Q1_K_S ) new_type = GGML_TYPE_Q3_K;
+                else if (ftype == LLAMA_FTYPE_MOSTLY_Q2_K   ) new_type = GGML_TYPE_Q3_K;
                 else if (ftype == LLAMA_FTYPE_MOSTLY_IQ3_XXS) new_type = GGML_TYPE_IQ3_S;
                 else if (ftype == LLAMA_FTYPE_MOSTLY_Q3_K_M ) new_type = GGML_TYPE_Q4_K;
                 else if (ftype == LLAMA_FTYPE_MOSTLY_Q3_K_L ) new_type = GGML_TYPE_Q5_K;
@@ -634,8 +665,15 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
         if (ftype == LLAMA_FTYPE_MOSTLY_Q3_K_M || ftype == LLAMA_FTYPE_MOSTLY_Q3_K_L || ftype == LLAMA_FTYPE_MOSTLY_IQ3_M) {
             new_type = GGML_TYPE_Q4_K;
         }
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q1_K_S) new_type = GGML_TYPE_Q3_K;
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q4_K_M) new_type = GGML_TYPE_Q5_K;
         else if (ftype == LLAMA_FTYPE_MOSTLY_Q5_K_M) new_type = GGML_TYPE_Q6_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_IQ5_M) new_type = GGML_TYPE_Q6_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_IQ6_M) new_type = GGML_TYPE_Q7_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_IQ7_M) new_type = GGML_TYPE_Q8_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q7_K_M) new_type = GGML_TYPE_Q8_0;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q8_K_M) new_type = GGML_TYPE_Q9_K;
+        else if (ftype == LLAMA_FTYPE_MOSTLY_Q9_K_M) new_type = GGML_TYPE_F16;
     }
     else if (category == tensor_category::FFN_GATE) {
         auto info = layer_info(qs.i_ffn_gate, qs.n_ffn_gate, name.c_str());
@@ -694,8 +732,10 @@ static ggml_type llama_tensor_get_type(quantize_state_impl & qs, const llama_mod
         if (!manual) {
             new_type = llama_tensor_get_type_impl(qs, new_type, tensor, params->ftype, tm.category);
         }
+    }
 
-        // incompatible tensor shapes are handled here - fallback to a compatible type
+    // incompatible tensor shapes are handled here - fallback to a compatible type
+    if (ggml_is_quantized(new_type)) {
         new_type = tensor_type_fallback(qs, tensor, new_type);
     }
 
@@ -780,6 +820,8 @@ static bool tensor_requires_imatrix(const char * tensor_name, const ggml_type ds
             // as a general rule, the k-type quantizations don't require imatrix data.
             // the only exception is Q2_K tensors that are part of a Q2_K_S file.
             return ftype == LLAMA_FTYPE_MOSTLY_Q2_K_S;
+        case GGML_TYPE_Q1_K:
+            return ftype == LLAMA_FTYPE_MOSTLY_Q1_K_S;
         default:
             return false;
     }
@@ -795,6 +837,8 @@ ggml_type llama_ftype_get_default_type(llama_ftype ftype) {
         case LLAMA_FTYPE_MOSTLY_Q4_1: return GGML_TYPE_Q4_1;
         case LLAMA_FTYPE_MOSTLY_Q5_0: return GGML_TYPE_Q5_0;
         case LLAMA_FTYPE_MOSTLY_Q5_1: return GGML_TYPE_Q5_1;
+        case LLAMA_FTYPE_MOSTLY_Q7_0: return GGML_TYPE_Q7_0;
+        case LLAMA_FTYPE_MOSTLY_Q7_1: return GGML_TYPE_Q7_1;
         case LLAMA_FTYPE_MOSTLY_Q8_0: return GGML_TYPE_Q8_0;
         case LLAMA_FTYPE_MOSTLY_F16:  return GGML_TYPE_F16;
         case LLAMA_FTYPE_MOSTLY_BF16: return GGML_TYPE_BF16;
@@ -804,6 +848,7 @@ ggml_type llama_ftype_get_default_type(llama_ftype ftype) {
         case LLAMA_FTYPE_MOSTLY_MXFP4_MOE: return GGML_TYPE_MXFP4;
 
         // K-quants
+        case LLAMA_FTYPE_MOSTLY_Q1_K_S:  return GGML_TYPE_Q1_K;
         case LLAMA_FTYPE_MOSTLY_Q2_K_S:
         case LLAMA_FTYPE_MOSTLY_Q2_K:    return GGML_TYPE_Q2_K;
         case LLAMA_FTYPE_MOSTLY_IQ3_XS:  return GGML_TYPE_IQ3_S;
@@ -815,6 +860,14 @@ ggml_type llama_ftype_get_default_type(llama_ftype ftype) {
         case LLAMA_FTYPE_MOSTLY_Q5_K_S:
         case LLAMA_FTYPE_MOSTLY_Q5_K_M:  return GGML_TYPE_Q5_K;
         case LLAMA_FTYPE_MOSTLY_Q6_K:    return GGML_TYPE_Q6_K;
+        case LLAMA_FTYPE_MOSTLY_Q7_K_S:
+        case LLAMA_FTYPE_MOSTLY_Q7_K_M:  return GGML_TYPE_Q7_K;
+        case LLAMA_FTYPE_MOSTLY_Q8_K_M:  return GGML_TYPE_Q8_K;
+        case LLAMA_FTYPE_MOSTLY_IQ5_M:   return GGML_TYPE_Q5_K;
+        case LLAMA_FTYPE_MOSTLY_IQ6_M:   return GGML_TYPE_Q6_K;
+        case LLAMA_FTYPE_MOSTLY_IQ7_M:   return GGML_TYPE_Q7_K;
+        case LLAMA_FTYPE_MOSTLY_Q9_K_S:
+        case LLAMA_FTYPE_MOSTLY_Q9_K_M:  return GGML_TYPE_Q9_K;
         case LLAMA_FTYPE_MOSTLY_TQ1_0:   return GGML_TYPE_TQ1_0;
         case LLAMA_FTYPE_MOSTLY_TQ2_0:   return GGML_TYPE_TQ2_0;
         case LLAMA_FTYPE_MOSTLY_IQ2_XXS: return GGML_TYPE_IQ2_XXS;

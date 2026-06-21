@@ -237,6 +237,18 @@ template <int vdr> static __device__ __forceinline__ float vec_dot_q5_1_q8_1_imp
     return sumi*d5d8 + m5s8 / (QI5_1 / vdr);
 }
 
+#define VDR_Q7_0_Q8_1_MMVQ 1
+#define VDR_Q7_0_Q8_1_MMQ  4
+
+#define VDR_Q7_1_Q8_1_MMVQ 1
+#define VDR_Q7_1_Q8_1_MMQ  4
+
+static __device__ __forceinline__ uint8_t q7_0_get_high_bits_vec_cuda(const uint8_t * qh, const int i) {
+    return ((qh[i / 8]             >> (i % 8)) & 1u) |
+          (((qh[QK7_0/8 + i / 8]   >> (i % 8)) & 1u) << 1) |
+          (((qh[QK7_0/4 + i / 8]   >> (i % 8)) & 1u) << 2);
+}
+
 #define VDR_Q8_0_Q8_1_MMVQ 2
 #define VDR_Q8_0_Q8_1_MMQ 8
 
@@ -357,8 +369,35 @@ static __device__ __forceinline__ float vec_dot_nvfp4_q8_1(
 
     return sum;
 }
+#define VDR_Q1_K_Q8_1_MMVQ 1
 #define VDR_Q2_K_Q8_1_MMVQ 1
 #define VDR_Q2_K_Q8_1_MMQ  4
+
+static __device__ __forceinline__ float vec_dot_q1_K_q8_1_impl_mmvq(
+    const int & v, const int * __restrict__ u, const uint8_t * __restrict__ scales,
+    const half2 & dm2, const float * __restrict__ d8) {
+
+    float sumf_d = 0.0f;
+    float sumf_m = 0.0f;
+
+#pragma unroll
+    for (int i = 0; i < QR1_K; ++i) {
+        const int sc = scales[i];
+
+        const int vi = (v >> i) & 0x01010101;
+
+        sumf_d += d8[i] * (ggml_cuda_dp4a(vi, u[i], 0) * (sc & 0xF));
+
+        int m = sc >> 4;
+        m |= m <<  8;
+        m |= m << 16;
+        sumf_m += d8[i] * ggml_cuda_dp4a(m, u[i], 0);
+    }
+
+    const float2 dm2f = __half22float2(dm2);
+
+    return dm2f.x*sumf_d - dm2f.y*sumf_m;
+}
 
 // contiguous v/x values
 static __device__ __forceinline__ float vec_dot_q2_K_q8_1_impl_mmvq(
@@ -672,6 +711,33 @@ static __device__ __forceinline__ float vec_dot_q6_K_q8_1_impl_mmq(
     return d6 * sumf_d;
 }
 
+#define VDR_Q7_K_Q8_1_MMVQ 1
+#define VDR_Q7_K_Q8_1_MMQ  8
+
+#define VDR_Q8_K_Q8_1_MMVQ 1
+#define VDR_Q8_K_Q8_1_MMQ  8
+
+#define VDR_Q9_K_Q8_1_MMVQ 1
+#define VDR_Q9_K_Q8_1_MMQ  8
+
+static __device__ __forceinline__ uint8_t q7_K_get_high_bits_vec_cuda(const uint8_t * qh, const int i) {
+    const uint8_t m = (uint8_t) (1u << (i & 7));
+    const int ib = i >> 3;
+    return ((qh[ib + 0*(QK_K/8)] & m) ? 1 : 0) |
+           ((qh[ib + 1*(QK_K/8)] & m) ? 2 : 0) |
+           ((qh[ib + 2*(QK_K/8)] & m) ? 4 : 0);
+}
+
+static __device__ __forceinline__ uint8_t q9_K_get_high_bits_vec_cuda(const uint8_t * qh, const int i) {
+    const uint8_t m = (uint8_t) (1u << (i & 7));
+    const int ib = i >> 3;
+    return ((qh[ib + 0*(QK_K/8)] & m) ?  1 : 0) |
+           ((qh[ib + 1*(QK_K/8)] & m) ?  2 : 0) |
+           ((qh[ib + 2*(QK_K/8)] & m) ?  4 : 0) |
+           ((qh[ib + 3*(QK_K/8)] & m) ?  8 : 0) |
+           ((qh[ib + 4*(QK_K/8)] & m) ? 16 : 0);
+}
+
 static __device__ __forceinline__ float vec_dot_q1_0_q8_1(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
 
@@ -794,6 +860,58 @@ static __device__ __forceinline__ float vec_dot_q5_1_q8_1(
     return vec_dot_q5_1_q8_1_impl<VDR_Q5_1_Q8_1_MMVQ>(vl, vh, u, bq5_1->dm, bq8_1->ds);
 }
 
+static __device__ __forceinline__ float vec_dot_q7_0_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_q7_0 * bq7_0 = (const block_q7_0 *) vbq + kbx;
+
+    const int ql_offset = 4*iqs;
+    int sumi = 0;
+
+#pragma unroll
+    for (int l = 0; l < 4; ++l) {
+        const int i0 = ql_offset + l;
+        const int i1 = i0 + QK7_0/2;
+
+        const uint8_t ql = bq7_0->ql[i0];
+        const int q0 = ((ql & 0x0F) | (q7_0_get_high_bits_vec_cuda(bq7_0->qh, i0) << 4)) - 64;
+        const int q1 = ((ql >>   4) | (q7_0_get_high_bits_vec_cuda(bq7_0->qh, i1) << 4)) - 64;
+
+        sumi += q0*bq8_1->qs[i0] + q1*bq8_1->qs[i1];
+    }
+
+    return ((float) bq7_0->d) * __low2float(bq8_1->ds) * sumi;
+}
+
+static __device__ __forceinline__ float vec_dot_q7_1_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_q7_1 * bq7_1 = (const block_q7_1 *) vbq + kbx;
+
+    const float2 dm = __half22float2(bq7_1->dm);
+    const int ql_offset = 4*iqs;
+    int sumi = 0;
+    int sumq = 0;
+
+#pragma unroll
+    for (int l = 0; l < 4; ++l) {
+        const int i0 = ql_offset + l;
+        const int i1 = i0 + QK7_1/2;
+
+        const uint8_t ql = bq7_1->ql[i0];
+        const int q0 = (ql & 0x0F) | (q7_0_get_high_bits_vec_cuda(bq7_1->qh, i0) << 4);
+        const int q1 = (ql >>   4) | (q7_0_get_high_bits_vec_cuda(bq7_1->qh, i1) << 4);
+        const int y0 = bq8_1->qs[i0];
+        const int y1 = bq8_1->qs[i1];
+
+        sumi += q0*y0 + q1*y1;
+        sumq += y0 + y1;
+    }
+
+    const float d8 = __low2float(bq8_1->ds);
+    return d8 * (dm.x*sumi + dm.y*sumq);
+}
+
 static __device__ __forceinline__ float vec_dot_q8_0_q8_1(
     const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
 
@@ -832,6 +950,40 @@ static __device__ __forceinline__ float vec_dot_q2_K_q8_1(
     }
 
     return vec_dot_q2_K_q8_1_impl_mmvq(v, u, scales, bq2_K->dm, d8);
+}
+
+static __device__ __forceinline__ float vec_dot_q1_K_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_q1_K * bq1_K = (const block_q1_K *) vbq + kbx;
+
+    if (iqs != 0) {
+        return 0.0f;
+    }
+
+    const float2 dm = __half22float2(bq1_K->dm);
+    float sumf = 0.0f;
+
+    for (int is = 0; is < QK_K/16; ++is) {
+        const uint8_t sc = bq1_K->scales[is];
+        const int block = is >> 1;
+        const int off = (is & 1) << 4;
+        const int bit = is & 7;
+        const int qoff = (is >> 3) << 4;
+
+        int isum = 0;
+        int sumq = 0;
+        for (int l = 0; l < 16; ++l) {
+            const int q = (bq1_K->qs[qoff + l] >> bit) & 1;
+            const int y = bq8_1[block].qs[off + l];
+            isum += q*y;
+            sumq += y;
+        }
+        const float d8 = __low2float(bq8_1[block].ds);
+        sumf += d8 * (dm.x * (sc & 0xF) * isum - dm.y * (sc >> 4) * sumq);
+    }
+
+    return sumf;
 }
 
 static __device__ __forceinline__ float vec_dot_q3_K_q8_1(
@@ -977,6 +1129,72 @@ static __device__ __forceinline__ float vec_dot_q6_K_q8_1(
     }
 
     return vec_dot_q6_K_q8_1_impl_mmvq(vl, vh, u, scales, bq6_K->d, d8);
+}
+
+static __device__ __forceinline__ float vec_dot_q7_K_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_q7_K * bq7_K = (const block_q7_K *) vbq + kbx;
+
+    const int j0 = 8*iqs;
+    const int q8_block = j0 / QK8_1;
+    const int q8_offset = j0 % QK8_1;
+
+    int sumi = 0;
+
+#pragma unroll
+    for (int l = 0; l < 8; ++l) {
+        const int j = j0 + l;
+        const uint8_t low = (j & 1) ? (bq7_K->ql[j >> 1] >> 4) : (bq7_K->ql[j >> 1] & 0x0F);
+        const uint8_t high = q7_K_get_high_bits_vec_cuda(bq7_K->qh, j);
+        const int q = ((int) (low | (high << 4))) - 64;
+        sumi += q * bq8_1[q8_block].qs[q8_offset + l];
+    }
+
+    return ((float) bq7_K->d) * bq7_K->scales[j0/16] * __low2float(bq8_1[q8_block].ds) * sumi;
+}
+
+static __device__ __forceinline__ float vec_dot_q8_K_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_q8_K * bq8_K = (const block_q8_K *) vbq + kbx;
+
+    const int j0 = 8*iqs;
+    const int q8_block = j0 / QK8_1;
+    const int q8_offset = j0 % QK8_1;
+
+    int sumi = 0;
+
+#pragma unroll
+    for (int l = 0; l < 8; ++l) {
+        const int j = j0 + l;
+        sumi += bq8_K->qs[j] * bq8_1[q8_block].qs[q8_offset + l];
+    }
+
+    return bq8_K->d * __low2float(bq8_1[q8_block].ds) * sumi;
+}
+
+static __device__ __forceinline__ float vec_dot_q9_K_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_q9_K * bq9_K = (const block_q9_K *) vbq + kbx;
+
+    const int j0 = 8*iqs;
+    const int q8_block = j0 / QK8_1;
+    const int q8_offset = j0 % QK8_1;
+
+    int sumi = 0;
+
+#pragma unroll
+    for (int l = 0; l < 8; ++l) {
+        const int j = j0 + l;
+        const uint8_t low = (j & 1) ? (bq9_K->ql[j >> 1] >> 4) : (bq9_K->ql[j >> 1] & 0x0F);
+        const uint8_t high = q9_K_get_high_bits_vec_cuda(bq9_K->qh, j);
+        const int q = ((int) (low | (high << 4))) - 256;
+        sumi += q * bq8_1[q8_block].qs[q8_offset + l];
+    }
+
+    return ((float) bq9_K->d) * bq9_K->scales[j0/16] * __low2float(bq8_1[q8_block].ds) * sumi;
 }
 
 #define VDR_IQ2_XXS_Q8_1_MMVQ 2

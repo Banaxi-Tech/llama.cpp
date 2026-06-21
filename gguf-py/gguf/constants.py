@@ -4414,6 +4414,11 @@ class GGMLQuantizationType(IntEnum):
     MXFP4   = 39
     NVFP4   = 40
     Q1_0    = 41
+    Q7_K    = 42
+    Q7_0    = 43
+    Q7_1    = 44
+    Q9_K    = 45
+    Q1_K    = 46
 
 
 class ExpertGatingFuncType(IntEnum):
@@ -4468,6 +4473,17 @@ class LlamaFileType(IntEnum):
     MOSTLY_MXFP4_MOE     = 38  # except 1d tensors
     MOSTLY_NVFP4         = 39  # except 1d tensors
     MOSTLY_Q1_0          = 40  # except 1d tensors
+    MOSTLY_Q7_K_S        = 41  # except 1d tensors
+    MOSTLY_Q7_K_M        = 42  # except 1d tensors
+    MOSTLY_Q7_0          = 43  # except 1d tensors
+    MOSTLY_Q7_1          = 44  # except 1d tensors
+    MOSTLY_Q8_K_M        = 45  # except 1d tensors
+    MOSTLY_IQ5_M         = 46  # except 1d tensors
+    MOSTLY_IQ6_M         = 47  # except 1d tensors
+    MOSTLY_IQ7_M         = 48  # except 1d tensors
+    MOSTLY_Q9_K_S        = 49  # except 1d tensors
+    MOSTLY_Q9_K_M        = 50  # except 1d tensors
+    MOSTLY_Q1_K_S        = 51  # except 1d tensors
 
     GUESSED              = 1024  # not specified in the model file
 
@@ -4567,6 +4583,7 @@ GGML_QUANT_SIZES: dict[GGMLQuantizationType, tuple[int, int]] = {
     GGMLQuantizationType.Q5_1:    (32, 2 + 2 + 4 + 16),
     GGMLQuantizationType.Q8_0:    (32, 2 + 32),
     GGMLQuantizationType.Q8_1:    (32, 4 + 4 + 32),
+    GGMLQuantizationType.Q1_K:    (256, 2 + 2 + QK_K // 16 + QK_K // 8),
     GGMLQuantizationType.Q2_K:    (256, 2 + 2 + QK_K // 16 + QK_K // 4),
     GGMLQuantizationType.Q3_K:    (256, 2 + QK_K // 4 + QK_K // 8 + 12),
     GGMLQuantizationType.Q4_K:    (256, 2 + 2 + QK_K // 2 + 12),
@@ -4593,6 +4610,10 @@ GGML_QUANT_SIZES: dict[GGMLQuantizationType, tuple[int, int]] = {
     GGMLQuantizationType.MXFP4:   (32, 1 + 16),
     GGMLQuantizationType.NVFP4:   (64, 4 + 32),
     GGMLQuantizationType.Q1_0:    (128, 2 + 16),
+    GGMLQuantizationType.Q7_K:    (256, 2 + QK_K // 2 + 3 * QK_K // 8 + QK_K // 16),
+    GGMLQuantizationType.Q7_0:    (32, 2 + 7 * 32 // 8),
+    GGMLQuantizationType.Q7_1:    (32, 2 + 2 + 7 * 32 // 8),
+    GGMLQuantizationType.Q9_K:    (256, 2 + QK_K // 2 + 5 * QK_K // 8 + QK_K // 16),
 }
 
 
