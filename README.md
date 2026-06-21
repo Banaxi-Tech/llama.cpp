@@ -1,5 +1,92 @@
 # llama.cpp
 
+## Banaxi experimental quantization fork
+
+This fork adds experimental GGUF quantization formats and ftype presets that are
+not part of upstream `ggml-org/llama.cpp`. The goal is to explore quantization
+points between the existing low-bit, K-quant, IQ, and 8-bit formats, especially
+around the 7-bit to 9-bit range.
+
+The branch currently adds:
+
+- `Q1_K_S`: experimental 1-bit K-style preset.
+- `Q7_0` and `Q7_1`: 7-bit block formats analogous to the existing `Q*_0` and
+  `Q*_1` families.
+- `Q7_K_S` and `Q7_K_M`: K-quant presets centered between `Q6_K` and `Q8_0`.
+  `Q7_K` uses 256-value K blocks with signed 7-bit weights, per-sub-block
+  scales, and a fp16 super-scale.
+- `Q8_K` / `Q8_K_M`: K-style 8-bit quantization preset.
+- `Q9_K_S` and `Q9_K` / `Q9_K_M`: experimental K-style 9-bit quantization
+  presets.
+- `IQ5_M`, `IQ6_M`, and `IQ7_M`: imatrix-aware IQ presets above the existing
+  lower-bit IQ family.
+
+The implementation includes CPU quantize, dequantize, row-size, validation, and
+vec-dot paths for the new types, plus CUDA support for the added experimental
+types. Metal support was added for the Q7 paths. Other backends may reject these
+formats or fall back unless support has been added for the specific path.
+
+Example quantization commands:
+
+```sh
+# Regular experimental quant
+./build/bin/llama-quantize model-bf16.gguf model-Q7_K_M.gguf Q7_K_M
+
+# Imatrix-aware experimental quant
+./build/bin/llama-quantize --imatrix imatrix_unsloth.gguf_file model-bf16.gguf model-IQ7_M.gguf IQ7_M
+
+# Pure mode disables mixed tensor selection
+./build/bin/llama-quantize --pure model-bf16.gguf model-Q7_K_S-pure.gguf Q7_K_S
+```
+
+### Qwen3.5-4B LMSYS KLD benchmark
+
+The charts below were generated with `Qwen3.5-4B-BF16.gguf` as the baseline,
+1000 samples from `lmsys/lmsys-chat-1m`, `ctx=4096`, CUDA offload, and
+`llama-perplexity --kl-divergence`. Disk space is the GGUF file size. KLD is
+measured against the BF16 logits saved from the same eval text and settings.
+
+Full quant range:
+
+![Qwen3.5-4B Mean KLD](docs/assets/experimental-quants/qwen35-4b-lmsys1000-mean-kld.png)
+
+![Qwen3.5-4B PPL](docs/assets/experimental-quants/qwen35-4b-lmsys1000-ppl.png)
+
+Same charts without the Q1 outliers:
+
+![Qwen3.5-4B Mean KLD, no Q1](docs/assets/experimental-quants/qwen35-4b-lmsys1000-mean-kld-no-q1.png)
+
+![Qwen3.5-4B PPL, no Q1](docs/assets/experimental-quants/qwen35-4b-lmsys1000-ppl-no-q1.png)
+
+Benchmark table:
+
+| Quant | Size | PPL | Mean KLD |
+| --- | ---: | ---: | ---: |
+| Q1_K_S | 1.4G | 434.9935 | 4.864323 +/- 0.008632 |
+| IQ1_S | 1.3G | 15.8417 | 1.669670 +/- 0.004403 |
+| Q2_K | 1.8G | 4.3600 | 0.288488 +/- 0.002465 |
+| Q3_K_M | 2.2G | 3.9401 | 0.140048 +/- 0.001996 |
+| IQ3_M | 2.1G | 4.4531 | 0.142076 +/- 0.001950 |
+| Q4_K_M | 2.6G | 4.0467 | 0.065009 +/- 0.001425 |
+| IQ4_XS | 2.4G | 4.3186 | 0.077036 +/- 0.001532 |
+| IQ4_NL | 2.5G | 4.3064 | 0.073401 +/- 0.001457 |
+| Q5_K_M | 2.9G | 4.0713 | 0.045289 +/- 0.001222 |
+| IQ5_M | 2.9G | 4.0713 | 0.045289 +/- 0.001222 |
+| Q6_K | 3.3G | 4.1553 | 0.021629 +/- 0.000822 |
+| IQ6_M | 3.4G | 4.1515 | 0.019914 +/- 0.000782 |
+| Q7_0 | 3.7G | 4.1286 | 0.010487 +/- 0.000515 |
+| Q7_1 | 3.9G | 4.1126 | 0.007540 +/- 0.000450 |
+| Q7_K_S | 3.8G | 4.0977 | 0.007956 +/- 0.000459 |
+| Q7_K_M | 3.9G | 4.0982 | 0.008562 +/- 0.000461 |
+| IQ7_M | 4.0G | 4.1025 | 0.007913 +/- 0.000440 |
+| Q8_0 | 4.2G | 4.1155 | 0.012414 +/- 0.000603 |
+| Q8_K | 4.5G | 4.1309 | 0.008333 +/- 0.000465 |
+| Q9_K_S | 4.7G | 4.0899 | 0.007143 +/- 0.000443 |
+| Q9_K | 5.1G | 4.0842 | 0.006203 +/- 0.000397 |
+
+These numbers are experimental and should be treated as implementation and
+quality signals for this fork, not as upstream llama.cpp claims.
+
 ![llama](https://raw.githubusercontent.com/ggml-org/llama.brand/refs/heads/master/cover/llama-cpp/cover-llama-cpp-dark.svg)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
