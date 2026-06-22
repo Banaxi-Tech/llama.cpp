@@ -103,6 +103,26 @@ Benchmark table:
 These numbers are experimental and should be treated as implementation and
 quality signals for this fork, not as upstream llama.cpp claims.
 
+### Qwen3.5-4B KV cache KLD benchmark
+
+The charts below use the same Qwen3.5-4B BF16 model and LMSYS-1000 eval text,
+with F16 K/V cache logits as the baseline. Each quantized run uses the same
+type for both K and V cache.
+
+![Qwen3.5-4B KV Cache Mean KLD](docs/assets/experimental-quants/qwen35-4b-lmsys1000-kv-cache-mean-kld.png)
+
+![Qwen3.5-4B KV Cache PPL](docs/assets/experimental-quants/qwen35-4b-lmsys1000-kv-cache-ppl.png)
+
+| KV cache | PPL(Q) | PPL(base) | Mean KLD |
+| --- | ---: | ---: | ---: |
+| F16 | 3.955681 +/- 0.019825 | 3.955681 +/- 0.019825 | 0.000000 +/- 0.000000 |
+| Q8_0 | 3.972552 +/- 0.020156 | 3.955681 +/- 0.019825 | 0.002699 +/- 0.000202 |
+| Q7_0 | 3.969252 +/- 0.020119 | 3.955681 +/- 0.019825 | 0.003906 +/- 0.000252 |
+| Q6_0 | 3.970590 +/- 0.020144 | 3.955681 +/- 0.019825 | 0.006991 +/- 0.000358 |
+| Q4_0 | 3.975549 +/- 0.020165 | 3.955681 +/- 0.019825 | 0.031214 +/- 0.000856 |
+| Q3_0 | 3.964101 +/- 0.019975 | 3.955681 +/- 0.019825 | 0.067892 +/- 0.001320 |
+| Q2_0 | 3.940532 +/- 0.019271 | 3.955681 +/- 0.019825 | 0.148557 +/- 0.001804 |
+
 ![llama](https://raw.githubusercontent.com/ggml-org/llama.brand/refs/heads/master/cover/llama-cpp/cover-llama-cpp-dark.svg)
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://opensource.org/licenses/MIT)
