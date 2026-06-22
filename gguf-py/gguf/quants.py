@@ -705,6 +705,82 @@ class MXFP4(__Quant, qtype=GGMLQuantizationType.MXFP4):
         return (d * qs.astype(np.float32))
 
 
+class MXFP6(__Quant, qtype=GGMLQuantizationType.MXFP6):
+    # E2M3 values multiplied by 8.
+    # ref: https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf
+    kvalues = (
+        0, 1, 2, 3, 4, 5, 6, 7,
+        8, 9, 10, 11, 12, 13, 14, 15,
+        16, 18, 20, 22, 24, 26, 28, 30,
+        32, 36, 40, 44, 48, 52, 56, 60,
+        0, -1, -2, -3, -4, -5, -6, -7,
+        -8, -9, -10, -11, -12, -13, -14, -15,
+        -16, -18, -20, -22, -24, -26, -28, -30,
+        -32, -36, -40, -44, -48, -52, -56, -60,
+    )
+
+    @staticmethod
+    def e8m0_to_fp32(x: np.ndarray) -> np.ndarray:
+        # see ggml_e8m0_to_fp32 in ggml-impl.h
+        bits = np.where(x == 0, np.uint32(0x00400000), np.uint32(x) << np.uint32(23))
+        return bits.view(np.float32)
+
+    @classmethod
+    def quantize_blocks(cls, blocks: np.ndarray) -> np.ndarray:
+        n_blocks = blocks.shape[0]
+
+        d = abs(blocks).max(axis=-1, keepdims=True)
+
+        with np.errstate(divide="ignore"):
+            e = np.where(d > 0, np.floor(np.log2(d)) - 2 + 127, 0).astype(np.uint8)
+
+        d = cls.e8m0_to_fp32(e) * 0.125
+
+        kvalues = np.array(cls.kvalues, dtype=np.int8).reshape((1, 1, 64))
+
+        errs = np.abs(d.reshape((n_blocks, 1, 1)) * kvalues.astype(np.float32) - blocks.reshape((n_blocks, cls.block_size, 1)))
+        best = np.argmin(errs, axis=-1).reshape((n_blocks, cls.block_size)).astype(np.uint32)
+
+        qs = np.zeros((n_blocks, 3 * cls.block_size // 4), dtype=np.uint8)
+        for i in range(cls.block_size):
+            bit = 6 * i
+            byte = bit // 8
+            shift = bit & 7
+            vals = (best[:, i] & np.uint32(0x3F)) << np.uint32(shift)
+            qs[:, byte] |= (vals & np.uint32(0xFF)).astype(np.uint8)
+            if byte + 1 < qs.shape[1]:
+                qs[:, byte + 1] |= ((vals >> np.uint32(8)) & np.uint32(0xFF)).astype(np.uint8)
+            if shift > 2 and byte + 2 < qs.shape[1]:
+                qs[:, byte + 2] |= ((vals >> np.uint32(16)) & np.uint32(0xFF)).astype(np.uint8)
+
+        return np.concatenate([e, qs], axis=-1)
+
+    @classmethod
+    def dequantize_blocks(cls, blocks: np.ndarray) -> np.ndarray:
+        n_blocks = blocks.shape[0]
+
+        e, qs = np.hsplit(blocks, [1])
+        d = cls.e8m0_to_fp32(e) * 0.125
+
+        q = np.zeros((n_blocks, cls.block_size), dtype=np.uint8)
+        wide = qs.astype(np.uint32)
+        for i in range(cls.block_size):
+            bit = 6 * i
+            byte = bit // 8
+            shift = bit & 7
+            vals = wide[:, byte]
+            if byte + 1 < qs.shape[1]:
+                vals |= wide[:, byte + 1] << np.uint32(8)
+            if shift > 2 and byte + 2 < qs.shape[1]:
+                vals |= wide[:, byte + 2] << np.uint32(16)
+            q[:, i] = ((vals >> np.uint32(shift)) & np.uint32(0x3F)).astype(np.uint8)
+
+        kvalues = np.array(cls.kvalues, dtype=np.int8)
+        qs = kvalues[q].astype(np.float32)
+
+        return d * qs
+
+
 class NVFP4(__Quant, qtype=GGMLQuantizationType.NVFP4):
     # E2M1 values doubled (kvalues_mxfp4 convention)
     kvalues = (0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12)

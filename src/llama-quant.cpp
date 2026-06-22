@@ -450,6 +450,7 @@ static ggml_type llama_tensor_get_type_impl(quantize_state_impl & qs, ggml_type 
             const int64_t qk_k = ggml_blck_size(new_type);
 
             if (ftype == LLAMA_FTYPE_MOSTLY_MXFP4_MOE ||
+                ftype == LLAMA_FTYPE_MOSTLY_MXFP6 ||
                 ftype == LLAMA_FTYPE_MOSTLY_Q7_K_S ||
                 ftype == LLAMA_FTYPE_MOSTLY_Q7_K_M ||
                 ftype == LLAMA_FTYPE_MOSTLY_Q8_K_M ||
@@ -846,6 +847,7 @@ ggml_type llama_ftype_get_default_type(llama_ftype ftype) {
         case LLAMA_FTYPE_MOSTLY_Q1_0: return GGML_TYPE_Q1_0;
 
         case LLAMA_FTYPE_MOSTLY_MXFP4_MOE: return GGML_TYPE_MXFP4;
+        case LLAMA_FTYPE_MOSTLY_MXFP6:     return GGML_TYPE_MXFP6;
 
         // K-quants
         case LLAMA_FTYPE_MOSTLY_Q1_K_S:  return GGML_TYPE_Q1_K;

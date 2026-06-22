@@ -20,17 +20,32 @@ The branch currently adds:
   presets.
 - `IQ5_M`, `IQ6_M`, and `IQ7_M`: imatrix-aware IQ presets above the existing
   lower-bit IQ family.
+- `MXFP6`: OCP MXFP6 E2M3 stored as 32 FP6 elements with one shared E8M0
+  scale per block. The public name is currently `MXFP6`; it can be renamed to
+  `MXFP6_E2M3` later if this fork also adds the E3M2 variant.
 
 The implementation includes CPU quantize, dequantize, row-size, validation, and
-vec-dot paths for the new types, plus CUDA support for the added experimental
-types. Metal support was added for the Q7 paths. Other backends may reject these
-formats or fall back unless support has been added for the specific path.
+vec-dot paths for the new types, plus CUDA support for the earlier experimental
+integer/K/IQ types. Metal support was added for the Q7 paths. `MXFP6` has CPU
+reference support plus CUDA tensor residency, dequant/get-rows, MMVQ generation,
+and MMQ quantized matmul support. Native Blackwell Tensor Core MXFP6 MMA kernels
+still need a dedicated implementation. Other backends may reject these formats
+or fall back unless support has been added for the specific path.
+
+`MXFP6` follows the Open Compute Project Microscaling Formats (MX)
+Specification v1.0. This fork implements the E2M3 FP6 element encoding with
+subnormal values, saturating conversion to the representable FP6 range, E8M0
+block scale, and 25-byte storage per 32 weights. See the OCP specification:
+https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf
 
 Example quantization commands:
 
 ```sh
 # Regular experimental quant
 ./build/bin/llama-quantize model-bf16.gguf model-Q7_K_M.gguf Q7_K_M
+
+# OCP MXFP6 E2M3 experimental quant
+./build/bin/llama-quantize model-bf16.gguf model-MXFP6.gguf MXFP6
 
 # Imatrix-aware experimental quant
 ./build/bin/llama-quantize --imatrix imatrix_unsloth.gguf_file model-bf16.gguf model-IQ7_M.gguf IQ7_M

@@ -96,6 +96,11 @@ typedef sycl::half2 ggml_half2;
 #define QI1_0 (QK1_0 / 32)
 #define QR1_0 1
 
+#define QI2_0 (QK2_0 / (4 * QR2_0))
+#define QR2_0 2
+
+#define QI3_0 (QK3_0 / (4 * QR3_0))
+#define QR3_0 2
 
 #define QI4_0 (QK4_0 / (4 * QR4_0))
 #define QR4_0 2
@@ -106,6 +111,9 @@ typedef sycl::half2 ggml_half2;
 #define QI_MXFP4 (QK_MXFP4 / (4 * QR_MXFP4))
 #define QR_MXFP4 2
 
+#define QI_MXFP6 (QK_MXFP6 / (4 * QR_MXFP6))
+#define QR_MXFP6 2
+
 #define QI_NVFP4 (QK_NVFP4 / (4 * QR_NVFP4))
 #define QR_NVFP4 2
 
@@ -114,6 +122,9 @@ typedef sycl::half2 ggml_half2;
 
 #define QI5_1 (QK5_1 / (4 * QR5_1))
 #define QR5_1 2
+
+#define QI6_0 (QK6_0 / (4 * QR6_0))
+#define QR6_0 2
 
 #define QI7_0 (QK7_0 / (4 * QR7_0))
 #define QR7_0 2
@@ -126,6 +137,9 @@ typedef sycl::half2 ggml_half2;
 
 #define QI8_1 (QK8_1 / (4 * QR8_1))
 #define QR8_1 1
+
+#define QI9_0 (QK9_0 / (4 * QR9_0))
+#define QR9_0 2
 
 #define QI1_K (QK_K / (4*QR1_K))
 #define QR1_K 8
@@ -199,6 +213,21 @@ typedef struct {
 } block_q1_0;
 static_assert(sizeof(block_q1_0) == sizeof(ggml_half) + QK1_0 / 8, "wrong q1_0 block size/padding");
 
+#define QK2_0 32
+typedef struct {
+    ggml_half d;           // delta
+    uint8_t qs[QK2_0 / 4]; // 2-bit quants
+} block_q2_0;
+static_assert(sizeof(block_q2_0) == sizeof(ggml_half) + QK2_0 / 4, "wrong q2_0 block size/padding");
+
+#define QK3_0 32
+typedef struct {
+    ggml_half d;           // delta
+    uint8_t ql[QK3_0 / 4]; // lower 2 bits of quants
+    uint8_t qh[QK3_0 / 8]; // upper bit of quants
+} block_q3_0;
+static_assert(sizeof(block_q3_0) == sizeof(ggml_half) + 3*QK3_0/8, "wrong q3_0 block size/padding");
+
 #define QK4_0 32
 typedef struct {
     ggml_half d;           // delta
@@ -225,6 +254,13 @@ typedef struct {
     uint8_t qs[QK_MXFP4/2];
 } block_mxfp4;
 static_assert(sizeof(block_mxfp4) == sizeof(uint8_t) + QK_MXFP4/2, "wrong mxfp4 block size/padding");
+
+#define QK_MXFP6 32
+typedef struct {
+    uint8_t e; // E8M0
+    uint8_t qs[3*QK_MXFP6/4]; // packed FP6 E2M3, 4 values per 3 bytes
+} block_mxfp6;
+static_assert(sizeof(block_mxfp6) == sizeof(uint8_t) + 3*QK_MXFP6/4, "wrong mxfp6 block size/padding");
 
 #define QK_NVFP4 64
 #define QK_NVFP4_SUB 16  // sub-block size for per-group scales
@@ -256,6 +292,14 @@ typedef struct {
 } block_q5_1;
 static_assert(sizeof(block_q5_1) == 2 * sizeof(ggml_half) + sizeof(uint32_t) + QK5_1 / 2, "wrong q5_1 block size/padding");
 
+#define QK6_0 32
+typedef struct {
+    ggml_half d;           // delta
+    uint8_t ql[QK6_0 / 2]; // lower 4 bits of quants
+    uint8_t qh[QK6_0 / 4]; // upper 2 bits of quants
+} block_q6_0;
+static_assert(sizeof(block_q6_0) == sizeof(ggml_half) + 6*QK6_0/8, "wrong q6_0 block size/padding");
+
 #define QK8_0 32
 typedef struct {
     ggml_half d;       // delta
@@ -284,6 +328,14 @@ typedef struct {
     uint8_t qh[3*QK7_1/8]; // upper 3 bits of quants, stored as bitplanes
 } block_q7_1;
 static_assert(sizeof(block_q7_1) == 2 * sizeof(ggml_half) + 7*QK7_1/8, "wrong q7_1 block size/padding");
+
+#define QK9_0 32
+typedef struct {
+    ggml_half d;           // delta
+    uint8_t ql[QK9_0 / 2]; // lower 4 bits of quants
+    uint8_t qh[5*QK9_0/8]; // upper 5 bits of quants
+} block_q9_0;
+static_assert(sizeof(block_q9_0) == sizeof(ggml_half) + 9*QK9_0/8, "wrong q9_0 block size/padding");
 
 #define QK8_1 32
 typedef struct {
@@ -1196,6 +1248,19 @@ GGML_TABLE_END()
 // ref: https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf
 GGML_TABLE_BEGIN(int8_t, kvalues_mxfp4, 16)
     0, 1, 2, 3, 4, 6, 8, 12, 0, -1, -2, -3, -4, -6, -8, -12,
+GGML_TABLE_END()
+
+// e2m3 values multiplied by 8
+// ref: https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf
+GGML_TABLE_BEGIN(int8_t, kvalues_mxfp6, 64)
+     0,   1,   2,   3,   4,   5,   6,   7,
+     8,   9,  10,  11,  12,  13,  14,  15,
+    16,  18,  20,  22,  24,  26,  28,  30,
+    32,  36,  40,  44,  48,  52,  56,  60,
+     0,  -1,  -2,  -3,  -4,  -5,  -6,  -7,
+    -8,  -9, -10, -11, -12, -13, -14, -15,
+   -16, -18, -20, -22, -24, -26, -28, -30,
+   -32, -36, -40, -44, -48, -52, -56, -60,
 GGML_TABLE_END()
 
 #define NGRID_IQ1S 2048

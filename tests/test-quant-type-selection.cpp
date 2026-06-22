@@ -67,6 +67,7 @@ static const ftype_name_entry ftype_name_table[] = {
     { "TQ1_0",     LLAMA_FTYPE_MOSTLY_TQ1_0     },
     { "TQ2_0",     LLAMA_FTYPE_MOSTLY_TQ2_0     },
     { "MXFP4_MOE", LLAMA_FTYPE_MOSTLY_MXFP4_MOE },
+    { "MXFP6",     LLAMA_FTYPE_MOSTLY_MXFP6     },
     { "NVFP4",     LLAMA_FTYPE_MOSTLY_NVFP4     },
 };
 

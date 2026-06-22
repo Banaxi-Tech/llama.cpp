@@ -966,6 +966,20 @@ struct ggml_cuda_type_traits<GGML_TYPE_Q1_0> {
 };
 
 template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q2_0> {
+    static constexpr int qk = QK2_0;
+    static constexpr int qr = QR2_0;
+    static constexpr int qi = QI2_0;
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q3_0> {
+    static constexpr int qk = QK3_0;
+    static constexpr int qr = QR3_0;
+    static constexpr int qi = QI3_0;
+};
+
+template<>
 struct ggml_cuda_type_traits<GGML_TYPE_Q4_0> {
     static constexpr int qk = QK4_0;
     static constexpr int qr = QR4_0;
@@ -994,6 +1008,13 @@ struct ggml_cuda_type_traits<GGML_TYPE_Q5_1> {
 };
 
 template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q6_0> {
+    static constexpr int qk = QK6_0;
+    static constexpr int qr = QR6_0;
+    static constexpr int qi = QI6_0;
+};
+
+template<>
 struct ggml_cuda_type_traits<GGML_TYPE_Q7_0> {
     static constexpr int qk = QK7_0;
     static constexpr int qr = QR7_0;
@@ -1015,10 +1036,24 @@ struct ggml_cuda_type_traits<GGML_TYPE_Q8_0> {
 };
 
 template<>
+struct ggml_cuda_type_traits<GGML_TYPE_Q9_0> {
+    static constexpr int qk = QK9_0;
+    static constexpr int qr = QR9_0;
+    static constexpr int qi = QI9_0;
+};
+
+template<>
 struct ggml_cuda_type_traits<GGML_TYPE_MXFP4> {
     static constexpr int qk = QK_MXFP4;
     static constexpr int qr = QR_MXFP4;
     static constexpr int qi = QI_MXFP4;
+};
+
+template<>
+struct ggml_cuda_type_traits<GGML_TYPE_MXFP6> {
+    static constexpr int qk = QK_MXFP6;
+    static constexpr int qr = QR_MXFP6;
+    static constexpr int qi = QI_MXFP6;
 };
 
 template<>

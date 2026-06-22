@@ -43,6 +43,7 @@ static std::string llama_model_ftype_name(llama_ftype ftype) {
         case LLAMA_FTYPE_MOSTLY_Q5_1:     return "Q5_1";
         case LLAMA_FTYPE_MOSTLY_Q8_0:     return "Q8_0";
         case LLAMA_FTYPE_MOSTLY_MXFP4_MOE: return "MXFP4 MoE";
+        case LLAMA_FTYPE_MOSTLY_MXFP6:    return "MXFP6";
         case LLAMA_FTYPE_MOSTLY_NVFP4:    return "NVFP4";
         case LLAMA_FTYPE_MOSTLY_Q1_K_S:   return "Q1_K - Small";
         case LLAMA_FTYPE_MOSTLY_Q2_K:     return "Q2_K - Medium";
@@ -764,6 +765,7 @@ llama_model_loader::llama_model_loader(
             case GGML_TYPE_Q7_K:    ftype = LLAMA_FTYPE_MOSTLY_Q7_K_M;  break;
             case GGML_TYPE_Q8_K:    ftype = LLAMA_FTYPE_MOSTLY_Q8_K_M;  break;
             case GGML_TYPE_Q9_K:    ftype = LLAMA_FTYPE_MOSTLY_Q9_K_M;  break;
+            case GGML_TYPE_MXFP6:   ftype = LLAMA_FTYPE_MOSTLY_MXFP6;   break;
             case GGML_TYPE_Q7_0:    ftype = LLAMA_FTYPE_MOSTLY_Q7_0;    break;
             case GGML_TYPE_Q7_1:    ftype = LLAMA_FTYPE_MOSTLY_Q7_1;    break;
             case GGML_TYPE_TQ1_0:   ftype = LLAMA_FTYPE_MOSTLY_TQ1_0;   break;

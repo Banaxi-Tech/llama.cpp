@@ -60,7 +60,7 @@ static inline ggml_cuda_flash_attn_ext_f16_extra_data ggml_cuda_flash_attn_ext_g
     GGML_ASSERT(K != nullptr);
     GGML_ASSERT(V != nullptr);
 
-    const bool V_is_K_view = V->view_src && (V->view_src == K || (V->view_src == K->view_src && V->view_offs == K->view_offs));
+    const bool V_is_K_view = V == K || V->view_src == K;
 
     ggml_cuda_flash_attn_ext_f16_extra_data data = {};
     data.end = (uintptr_t) dst->data + ggml_nbytes(dst);
@@ -617,10 +617,117 @@ static __device__ __forceinline__ void dequantize_V_q8_0(const void * __restrict
     }
 }
 
+static __device__ __forceinline__ uint8_t fattn_qn_0_get_high_bits(const uint8_t * qh, const int nbits, const int i) {
+    uint8_t h = 0;
+#pragma unroll
+    for (int bit = 0; bit < 5; ++bit) {
+        if (bit < nbits) {
+            h |= ((qh[bit*(QK3_0/8) + i/8] >> (i % 8)) & 1u) << bit;
+        }
+    }
+    return h;
+}
+
+template <ggml_type type>
+static __device__ __forceinline__ float fattn_qn_0_get_value(const char * __restrict__ vx, const int64_t i) {
+    if constexpr (type == GGML_TYPE_Q2_0) {
+        const block_q2_0 * x = (const block_q2_0 *) vx;
+        const int64_t ib = i / QK2_0;
+        const int iq = i % QK2_0;
+        const uint8_t q = (x[ib].qs[iq/4] >> (2*(iq % 4))) & 0x03;
+        return ((int) q - 2) * (float) x[ib].d;
+    } else if constexpr (type == GGML_TYPE_Q3_0) {
+        const block_q3_0 * x = (const block_q3_0 *) vx;
+        const int64_t ib = i / QK3_0;
+        const int iq = i % QK3_0;
+        const uint8_t q = ((x[ib].ql[iq/4] >> (2*(iq % 4))) & 0x03) |
+            (fattn_qn_0_get_high_bits(x[ib].qh, 1, iq) << 2);
+        return ((int) q - 4) * (float) x[ib].d;
+    } else if constexpr (type == GGML_TYPE_Q6_0) {
+        const block_q6_0 * x = (const block_q6_0 *) vx;
+        const int64_t ib = i / QK6_0;
+        const int iq = i % QK6_0;
+        const uint8_t ql = iq < QK6_0/2 ? x[ib].ql[iq] & 0x0F : x[ib].ql[iq - QK6_0/2] >> 4;
+        const uint8_t q = ql | (fattn_qn_0_get_high_bits(x[ib].qh, 2, iq) << 4);
+        return ((int) q - 32) * (float) x[ib].d;
+    } else if constexpr (type == GGML_TYPE_Q7_0) {
+        const block_q7_0 * x = (const block_q7_0 *) vx;
+        const int64_t ib = i / QK7_0;
+        const int iq = i % QK7_0;
+        const uint8_t ql = iq < QK7_0/2 ? x[ib].ql[iq] & 0x0F : x[ib].ql[iq - QK7_0/2] >> 4;
+        const uint8_t q = ql | (fattn_qn_0_get_high_bits(x[ib].qh, 3, iq) << 4);
+        return ((int) q - 64) * (float) x[ib].d;
+    } else if constexpr (type == GGML_TYPE_Q9_0) {
+        const block_q9_0 * x = (const block_q9_0 *) vx;
+        const int64_t ib = i / QK9_0;
+        const int iq = i % QK9_0;
+        const uint8_t ql = iq < QK9_0/2 ? x[ib].ql[iq] & 0x0F : x[ib].ql[iq - QK9_0/2] >> 4;
+        const uint16_t q = ql | (fattn_qn_0_get_high_bits(x[ib].qh, 5, iq) << 4);
+        return ((int) q - 256) * (float) x[ib].d;
+    } else {
+        static_assert(type == -1, "bad type");
+        return 0.0f;
+    }
+}
+
+template <ggml_type type, int D, int nthreads>
+static __device__ __forceinline__ float vec_dot_fattn_vec_KQ_qn_0(
+    const char * __restrict__ K_c, const void * __restrict__ Q_v, const int * __restrict__ Q_q8, const void * __restrict__ Q_ds_v) {
+
+    GGML_UNUSED(Q_v);
+
+    float sum = 0.0f;
+
+#pragma unroll
+    for (int k_KQ_0 = 0; k_KQ_0 < int(D/sizeof(int)); k_KQ_0 += nthreads) {
+        const int k_KQ = k_KQ_0 + (nthreads == WARP_SIZE ? threadIdx.x : threadIdx.x % nthreads);
+        const int q = Q_q8[k_KQ_0/nthreads];
+        const int8_t * q8 = (const int8_t *) &q;
+        const float d = ((const float2 *) Q_ds_v)[k_KQ_0/nthreads].x;
+
+#pragma unroll
+        for (int l = 0; l < int(sizeof(int)); ++l) {
+            const int i = sizeof(int)*k_KQ + l;
+            sum += fattn_qn_0_get_value<type>(K_c, i) * (q8[l] * d);
+        }
+    }
+
+    return sum;
+}
+
+template <ggml_type type, typename T, int ne>
+static __device__ __forceinline__ void dequantize_V_qn_0(const void * __restrict__ vx, void * __restrict__ dst, const int64_t i0) {
+    static_assert(ne % 2 == 0, "bad ne");
+    const char * x = (const char *) vx;
+
+#ifdef FP16_AVAILABLE
+    if constexpr (std::is_same_v<T, half>) {
+#pragma unroll
+        for (int l0 = 0; l0 < ne; l0 += 2) {
+            ((half2 *) dst)[l0/2] = make_half2(
+                fattn_qn_0_get_value<type>(x, i0 + l0 + 0),
+                fattn_qn_0_get_value<type>(x, i0 + l0 + 1));
+        }
+    } else
+#endif // FP16_AVAILABLE
+    if constexpr (std::is_same_v<T, float>) {
+#pragma unroll
+        for (int l = 0; l < ne; ++l) {
+            ((float *) dst)[l] = fattn_qn_0_get_value<type>(x, i0 + l);
+        }
+    } else {
+        static_assert(std::is_same_v<T, void>, "bad type");
+    }
+}
+
 template <ggml_type type_K, int D, int nthreads>
 constexpr __device__ vec_dot_KQ_t get_vec_dot_KQ() {
     if constexpr (type_K == GGML_TYPE_F16) {
         return vec_dot_fattn_vec_KQ_f16<D, nthreads>;
+    } else if constexpr (type_K == GGML_TYPE_Q2_0) {
+        return vec_dot_fattn_vec_KQ_qn_0<type_K, D, nthreads>;
+    } else if constexpr (type_K == GGML_TYPE_Q3_0) {
+        return vec_dot_fattn_vec_KQ_qn_0<type_K, D, nthreads>;
     } else if constexpr (type_K == GGML_TYPE_Q4_0) {
         return vec_dot_fattn_vec_KQ_q4_0<D, nthreads>;
     } else if constexpr (type_K == GGML_TYPE_Q4_1) {
@@ -629,8 +736,14 @@ constexpr __device__ vec_dot_KQ_t get_vec_dot_KQ() {
         return vec_dot_fattn_vec_KQ_q5_0<D, nthreads>;
     } else if constexpr (type_K == GGML_TYPE_Q5_1) {
         return vec_dot_fattn_vec_KQ_q5_1<D, nthreads>;
+    } else if constexpr (type_K == GGML_TYPE_Q6_0) {
+        return vec_dot_fattn_vec_KQ_qn_0<type_K, D, nthreads>;
+    } else if constexpr (type_K == GGML_TYPE_Q7_0) {
+        return vec_dot_fattn_vec_KQ_qn_0<type_K, D, nthreads>;
     } else if constexpr (type_K == GGML_TYPE_Q8_0) {
         return vec_dot_fattn_vec_KQ_q8_0<D, nthreads>;
+    } else if constexpr (type_K == GGML_TYPE_Q9_0) {
+        return vec_dot_fattn_vec_KQ_qn_0<type_K, D, nthreads>;
     } else if constexpr (type_K == GGML_TYPE_BF16) {
         return vec_dot_fattn_vec_KQ_bf16<D, nthreads>;
     } else {
@@ -643,6 +756,10 @@ template <ggml_type type_V, typename T, int ne>
 constexpr __device__ dequantize_V_t get_dequantize_V() {
     if constexpr (type_V == GGML_TYPE_F16) {
         return dequantize_V_f16<T, ne>;
+    } else if constexpr (type_V == GGML_TYPE_Q2_0) {
+        return dequantize_V_qn_0<type_V, T, ne>;
+    } else if constexpr (type_V == GGML_TYPE_Q3_0) {
+        return dequantize_V_qn_0<type_V, T, ne>;
     } else if constexpr (type_V == GGML_TYPE_Q4_0) {
         return dequantize_V_q4_0<T, ne>;
     } else if constexpr (type_V == GGML_TYPE_Q4_1) {
@@ -651,8 +768,14 @@ constexpr __device__ dequantize_V_t get_dequantize_V() {
         return dequantize_V_q5_0<T, ne>;
     } else if constexpr (type_V == GGML_TYPE_Q5_1) {
         return dequantize_V_q5_1<T, ne>;
+    } else if constexpr (type_V == GGML_TYPE_Q6_0) {
+        return dequantize_V_qn_0<type_V, T, ne>;
+    } else if constexpr (type_V == GGML_TYPE_Q7_0) {
+        return dequantize_V_qn_0<type_V, T, ne>;
     } else if constexpr (type_V == GGML_TYPE_Q8_0) {
         return dequantize_V_q8_0<T, ne>;
+    } else if constexpr (type_V == GGML_TYPE_Q9_0) {
+        return dequantize_V_qn_0<type_V, T, ne>;
     } else if constexpr (type_V == GGML_TYPE_BF16) {
         return dequantize_V_bf16<float, ne>;
     } else {
@@ -977,7 +1100,7 @@ void launch_fattn(
     const ggml_tensor * K = dst->src[1];
     const ggml_tensor * V = dst->src[2];
 
-    const bool V_is_K_view = V->view_src && (V->view_src == K || (V->view_src == K->view_src && V->view_offs == K->view_offs));
+    const bool V_is_K_view = V == K || V->view_src == K;
 
     const ggml_tensor * mask  = dst->src[3];
     const ggml_tensor * sinks = dst->src[4];

@@ -61,10 +61,16 @@ def byteswap_q6_k(tensor, block_offs):
 
 byteswap_tensors = {
     gguf.GGMLQuantizationType.Q4_0:  byteswap_q4_0,
+    gguf.GGMLQuantizationType.Q2_0:  byteswap_q4_0,
+    gguf.GGMLQuantizationType.Q3_0:  byteswap_q4_0,
+    gguf.GGMLQuantizationType.Q6_0:  byteswap_q4_0,
+    gguf.GGMLQuantizationType.Q7_0:  byteswap_q4_0,
+    gguf.GGMLQuantizationType.Q9_0:  byteswap_q4_0,
     gguf.GGMLQuantizationType.Q8_0:  byteswap_q8_0,
     gguf.GGMLQuantizationType.Q4_K:  byteswap_q4_k,
     gguf.GGMLQuantizationType.Q6_K:  byteswap_q6_k,
     gguf.GGMLQuantizationType.MXFP4: byteswap_noop,
+    gguf.GGMLQuantizationType.MXFP6: byteswap_noop,
     gguf.GGMLQuantizationType.NVFP4: byteswap_noop,
 }
 

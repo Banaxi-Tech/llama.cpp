@@ -434,7 +434,12 @@ extern "C" {
         GGML_TYPE_Q7_1    = 44,
         GGML_TYPE_Q9_K    = 45,
         GGML_TYPE_Q1_K    = 46,
-        GGML_TYPE_COUNT   = 47,
+        GGML_TYPE_MXFP6   = 47, // MXFP6 E2M3 (1 block)
+        GGML_TYPE_Q2_0    = 48,
+        GGML_TYPE_Q3_0    = 49,
+        GGML_TYPE_Q6_0    = 50,
+        GGML_TYPE_Q9_0    = 51,
+        GGML_TYPE_COUNT   = 52,
     };
 
     // precision
@@ -482,6 +487,7 @@ extern "C" {
         GGML_FTYPE_MOSTLY_Q7_0    = 29, // except 1d tensors
         GGML_FTYPE_MOSTLY_Q7_1    = 30, // except 1d tensors
         GGML_FTYPE_MOSTLY_Q1_K    = 31, // except 1d tensors
+        GGML_FTYPE_MOSTLY_MXFP6   = 32, // except 1d tensors
     };
 
     // available tensor operations:

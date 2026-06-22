@@ -262,6 +262,12 @@ static void ggml_cuda_flash_attn_ext_vec(ggml_backend_cuda_context & ctx, ggml_t
     ggml_tensor * K = dst->src[1];
     ggml_tensor * V = dst->src[2];
 
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_Q2_0, GGML_TYPE_Q2_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_Q3_0, GGML_TYPE_Q3_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_Q6_0, GGML_TYPE_Q6_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_Q7_0, GGML_TYPE_Q7_0)
+    FATTN_VEC_CASES_ALL_D(GGML_TYPE_Q9_0, GGML_TYPE_Q9_0)
+
 #ifdef GGML_CUDA_FA_ALL_QUANTS
     FATTN_VEC_CASES_ALL_D(GGML_TYPE_F16,  GGML_TYPE_F16)
     FATTN_VEC_CASES_ALL_D(GGML_TYPE_Q4_0, GGML_TYPE_F16)
@@ -430,6 +436,15 @@ static best_fattn_kernel ggml_cuda_get_best_fattn_kernel(const int device, const
     switch (K->type) {
         case GGML_TYPE_F32:
         case GGML_TYPE_F16:
+            break;
+        case GGML_TYPE_Q2_0:
+        case GGML_TYPE_Q3_0:
+        case GGML_TYPE_Q6_0:
+        case GGML_TYPE_Q7_0:
+        case GGML_TYPE_Q9_0:
+            if (K->type != V->type) {
+                return BEST_FATTN_KERNEL_NONE;
+            }
             break;
         case GGML_TYPE_Q4_1:
         case GGML_TYPE_Q5_0:

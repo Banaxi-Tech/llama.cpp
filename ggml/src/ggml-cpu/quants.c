@@ -26,6 +26,14 @@ void quantize_row_q1_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, in
     quantize_row_q1_0_ref(x, y, k);
 }
 
+void quantize_row_q2_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_q2_0_ref(x, y, k);
+}
+
+void quantize_row_q3_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_q3_0_ref(x, y, k);
+}
+
 void quantize_row_q4_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
     quantize_row_q4_0_ref(x, y, k);
 }
@@ -40,6 +48,10 @@ void quantize_row_q5_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, in
 
 void quantize_row_q5_1(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
     quantize_row_q5_1_ref(x, y, k);
+}
+
+void quantize_row_q6_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_q6_0_ref(x, y, k);
 }
 
 void quantize_row_q7_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
@@ -58,8 +70,16 @@ void quantize_row_q8_1_generic(const float * GGML_RESTRICT x, void * GGML_RESTRI
     quantize_row_q8_1_ref(x, y, k);
 }
 
+void quantize_row_q9_0(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_q9_0_ref(x, y, k);
+}
+
 void quantize_row_mxfp4(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
     quantize_row_mxfp4_ref(x, y, k);
+}
+
+void quantize_row_mxfp6(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
+    quantize_row_mxfp6_ref(x, y, k);
 }
 
 void quantize_row_nvfp4(const float * GGML_RESTRICT x, void * GGML_RESTRICT y, int64_t k) {
@@ -204,6 +224,43 @@ void ggml_vec_dot_q1_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, c
     *s = sumf;
 }
 
+#define DEFINE_GGML_VEC_DOT_QN_0_Q8_0(name, block_type, dequant_fn, qk_val)                       \
+void name(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx,     \
+        const void * GGML_RESTRICT vy, size_t by, int nrc) {                                       \
+    const int qk = qk_val;                                                                         \
+    const int nb = n / qk;                                                                         \
+                                                                                                   \
+    assert(n % qk == 0);                                                                           \
+    assert(nrc == 1);                                                                              \
+    UNUSED(nrc);                                                                                   \
+    UNUSED(bx);                                                                                    \
+    UNUSED(by);                                                                                    \
+    UNUSED(bs);                                                                                    \
+                                                                                                   \
+    const block_type * GGML_RESTRICT x = vx;                                                       \
+    const block_q8_0 * GGML_RESTRICT y = vy;                                                       \
+                                                                                                   \
+    float sumf = 0.0f;                                                                             \
+    float xbuf[qk_val];                                                                            \
+                                                                                                   \
+    for (int ib = 0; ib < nb; ++ib) {                                                              \
+        dequant_fn(x + ib, xbuf, qk);                                                              \
+        const float d = GGML_CPU_FP16_TO_FP32(y[ib].d);                                            \
+        for (int j = 0; j < qk; ++j) {                                                             \
+            sumf += xbuf[j] * d * y[ib].qs[j];                                                     \
+        }                                                                                          \
+    }                                                                                              \
+                                                                                                   \
+    *s = sumf;                                                                                     \
+}
+
+DEFINE_GGML_VEC_DOT_QN_0_Q8_0(ggml_vec_dot_q2_0_q8_0, block_q2_0, dequantize_row_q2_0, QK2_0)
+DEFINE_GGML_VEC_DOT_QN_0_Q8_0(ggml_vec_dot_q3_0_q8_0, block_q3_0, dequantize_row_q3_0, QK3_0)
+DEFINE_GGML_VEC_DOT_QN_0_Q8_0(ggml_vec_dot_q6_0_q8_0, block_q6_0, dequantize_row_q6_0, QK6_0)
+DEFINE_GGML_VEC_DOT_QN_0_Q8_0(ggml_vec_dot_q9_0_q8_0, block_q9_0, dequantize_row_q9_0, QK9_0)
+
+#undef DEFINE_GGML_VEC_DOT_QN_0_Q8_0
+
 
 void ggml_vec_dot_q4_0_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
     const int qk = QK8_0;
@@ -305,6 +362,50 @@ void ggml_vec_dot_mxfp4_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, 
             sumi2 += y[ib].qs[j + QK_MXFP4/2] * kvalues_mxfp4[x[ib].qs[j] >>  4];
         }
         sumf += d * (sumi1 + sumi2);
+    }
+    *s = sumf;
+}
+
+static inline uint8_t get_mxfp6_6bit_cpu(const uint8_t * qs, int idx) {
+    static const int nbytes = 3*QK_MXFP6/4;
+    const int bit = 6*idx;
+    const int byte = bit >> 3;
+    const int shift = bit & 7;
+    uint32_t v = qs[byte];
+    if (byte + 1 < nbytes) {
+        v |= (uint32_t) qs[byte + 1] << 8;
+    }
+    if (shift > 2 && byte + 2 < nbytes) {
+        v |= (uint32_t) qs[byte + 2] << 16;
+    }
+    return (v >> shift) & 0x3f;
+}
+
+void ggml_vec_dot_mxfp6_q8_0_generic(int n, float * GGML_RESTRICT s, size_t bs, const void * GGML_RESTRICT vx, size_t bx, const void * GGML_RESTRICT vy, size_t by, int nrc) {
+    assert(nrc == 1);
+    UNUSED(nrc);
+    UNUSED(bx);
+    UNUSED(by);
+    UNUSED(bs);
+    assert(n % QK_MXFP6 == 0);
+    static_assert(QK_MXFP6 == QK8_0, "QK_MXFP6 and QK8_0 must be the same");
+
+    const block_mxfp6 * GGML_RESTRICT x = vx;
+    const block_q8_0  * GGML_RESTRICT y = vy;
+
+    const int nb = n / QK_MXFP6;
+
+    float sumf = 0;
+
+    for (int ib = 0; ib < nb; ++ib) {
+        const float d = GGML_CPU_FP16_TO_FP32(y[ib].d)*GGML_E8M0_TO_FP32(x[ib].e)*0.125f;
+
+        int sumi = 0;
+        for (int j = 0; j < QK_MXFP6; ++j) {
+            const uint8_t q = get_mxfp6_6bit_cpu(x[ib].qs, j);
+            sumi += y[ib].qs[j] * kvalues_mxfp6[q];
+        }
+        sumf += d * sumi;
     }
     *s = sumf;
 }

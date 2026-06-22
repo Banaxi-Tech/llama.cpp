@@ -337,6 +337,38 @@ static __device__ __forceinline__ float vec_dot_mxfp4_q8_1(
     return d * sumi;
 }
 
+#define VDR_MXFP6_Q8_1_MMVQ 1
+#define VDR_MXFP6_Q8_1_MMQ  8
+
+static __device__ __forceinline__ uint8_t get_mxfp6_6bit_vec_cuda(const uint8_t * qs, const int i) {
+    const int bit = 6*i;
+    const int byte = bit >> 3;
+    const int shift = bit & 7;
+    uint32_t v = qs[byte] | ((uint32_t) qs[byte + 1] << 8);
+    if (shift > 4) {
+        v |= (uint32_t) qs[byte + 2] << 16;
+    }
+    return (v >> shift) & 0x3F;
+}
+
+static __device__ __forceinline__ float vec_dot_mxfp6_q8_1(
+    const void * __restrict__ vbq, const block_q8_1 * __restrict__ bq8_1, const int & kbx, const int & iqs) {
+
+    const block_mxfp6 * bq6 = (const block_mxfp6 *) vbq + kbx;
+    const int i0 = 8 * iqs;
+
+    int sumi = 0;
+#pragma unroll
+    for (int l = 0; l < 8; ++l) {
+        const int i = i0 + l;
+        const int q = kvalues_mxfp6[get_mxfp6_6bit_vec_cuda(bq6->qs, i)];
+        sumi += q * bq8_1->qs[i];
+    }
+
+    const float d = ggml_cuda_e8m0_to_fp32(bq6->e) * 0.125f * __low2float(bq8_1->ds);
+    return d * sumi;
+}
+
 #define VDR_NVFP4_Q8_1_MMVQ 4
 #define VDR_NVFP4_Q8_1_MMQ  8
 
